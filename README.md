@@ -1,2 +1,3 @@
-# arubbishbin
-rubbishbin
+# 一个垃圾堆
+ 
+>不要问为什么建这个东西
