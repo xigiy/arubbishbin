@@ -10,6 +10,7 @@ function mediaOptions(programs: Program[]): HTMLOptionElement[] {
   return programs.map((p) => E('option', { value: p.id }, `${p.name}（${TYPE_LABEL[p.type]} · ${p.group}）`) as HTMLOptionElement);
 }
 
+// “流程设置”表单分区：嵌在单个控制台窗口里。
 export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController {
   const programs = app.getOrderedPrograms();
   const images = programs.filter((p) => p.type === 'image');

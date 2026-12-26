@@ -1,4 +1,4 @@
-// “导入”设置面板：悬浮设置窗中的第一个标签页，负责触发文件夹导入并说明可识别格式与角色音乐命名规则。
+// “导入”表单分区：单窗口表单中的导入区，负责触发文件夹导入并说明可识别格式与角色音乐命名规则。
 
 import type { AppApi } from '../appTypes';
 import type { PanelController } from './panels';
@@ -28,7 +28,7 @@ export function renderImportPanel(app: AppApi, body: HTMLElement): PanelControll
   const currentHint = count > 0
     ? E('p', {
         class: 'field-hint import-current-hint',
-        text: `当前已缓存 ${count} 个节目。再次导入会追加新节目，不会覆盖原有内容；如需重新开始，可到「缓存管理」清空全部缓存。`,
+        text: `当前已缓存 ${count} 个条目（普通节目与角色音乐）。再次导入会追加新节目，不会覆盖原有内容；如需重新开始，可到「缓存管理」清空全部缓存。`,
       })
     : E('p', {
         class: 'field-hint import-current-hint',
@@ -60,8 +60,9 @@ export function renderImportPanel(app: AppApi, body: HTMLElement): PanelControll
     '过场音乐：文件名以 过场 / interlude / transition / bgm 开头，或放在 过场音乐/、过场/ 子文件夹里',
     '结束音乐：文件名以 结束 / ending / outro / finale 开头，或放在 结束音乐/、结束/ 子文件夹里',
     '同一个角色文件夹里放多首（例如 过场音乐/ 下放 a.mp3、b.wav）时，全部作为候选曲目，每次进入对应阶段随机选一首',
-    '自动识别只填充尚未配置的角色；每个角色仍可单独选择、试听、清除，并设置音量与是否循环',
-    '被识别为角色音乐的文件仍然作为普通节目保留在节目单里，可以正常点播',
+    '角色音乐不进入节目单逐条显示：节目单上下方的「开场屏」「结束屏」标记会显示位置与角色音乐摘要',
+    '角色音乐仍保留在本地缓存中，可在下方「流程设置」中试听、清除或改选，或在「缓存管理」中查看与删除',
+    '自动识别时，已配置角色新增的同角色曲目会追加到随机曲目池，不覆盖已选主曲目',
   ]);
 
   const syntax = infoSection('文件夹语法', [

@@ -246,23 +246,8 @@ h1, h2, h3, p { margin-top: 0; }
 }
 .float-close { font-size: 1.3rem; }
 
-/* ------------------------------------------------------------------ 悬浮节目单（默认停靠左下角） */
+/* ------------------------------------------------------------------ 控制台窗口内的节目单区块 */
 
-.program-window {
-  left: 0.9rem;
-  bottom: 5rem;
-  width: min(25.5rem, calc(100vw - 1.8rem));
-  max-height: min(64vh, 35rem);
-}
-.app.sidebar-hidden .program-window { display: none; }
-
-.program-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.6rem 0.9rem 0.45rem;
-}
 .stage-pill {
   display: inline-block;
   padding: 0.24rem 0.75rem;
@@ -293,11 +278,11 @@ h1, h2, h3, p { margin-top: 0; }
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 .program-list::-webkit-scrollbar,
-.drawer-body::-webkit-scrollbar {
+.panel-body::-webkit-scrollbar {
   width: 0.4rem;
 }
 .program-list::-webkit-scrollbar-thumb,
-.drawer-body::-webkit-scrollbar-thumb {
+.panel-body::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.16);
   border-radius: 999px;
 }
@@ -310,6 +295,64 @@ h1, h2, h3, p { margin-top: 0; }
 .list-empty-mark { font-size: 1.8rem; color: var(--dim); margin-bottom: 0.6rem; }
 .list-empty-title { font-size: 0.96rem; color: var(--text); margin-bottom: 0.35rem; }
 .list-empty-sub { font-size: 0.8rem; color: var(--dim); line-height: 1.7; }
+
+/* 节目单上下两端的开场屏 / 结束屏标记（角色音乐本身不在节目单逐条显示） */
+.stage-marker {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0.15rem 0.25rem 0.6rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid rgba(233, 183, 92, 0.32);
+  border-radius: 0.42rem;
+  background: rgba(233, 183, 92, 0.06);
+}
+.stage-marker-ending { margin: 0.6rem 0.25rem 0.1rem; }
+.stage-marker.is-active {
+  border-color: rgba(233, 183, 92, 0.7);
+  background: rgba(233, 183, 92, 0.13);
+}
+.stage-marker-badge {
+  flex: none;
+  padding: 0.16rem 0.46rem;
+  border-radius: 999px;
+  border: 1px solid rgba(233, 183, 92, 0.5);
+  color: var(--gold-bright);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+}
+.stage-marker-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+.stage-marker-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.35;
+  color: var(--text);
+}
+.stage-marker-meta {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stage-marker-flag {
+  flex: none;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  color: var(--gold-bright);
+}
+.list-empty-compact { padding: 1.35rem 0.8rem; }
+.list-empty-compact .list-empty-mark { font-size: 1.3rem; margin-bottom: 0.35rem; }
 
 .program-group { margin-bottom: 0.85rem; }
 .group-head {
@@ -510,29 +553,12 @@ h1, h2, h3, p { margin-top: 0; }
   .icon-btn:hover { background: var(--panel-2); border-color: rgba(233, 183, 92, 0.5); }
 }
 
-.program-foot {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.5rem 0.75rem;
-  border-top: 1px solid var(--line);
-  background: rgba(10, 12, 18, 0.6);
-}
 .stage-note {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin-right: 0.5rem;
-  font-size: 0.7rem;
-  line-height: 1.4;
+  margin-top: 0.5rem;
+  font-size: 0.72rem;
+  line-height: 1.5;
   color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.program-foot-actions { flex: none; display: flex; align-items: center; }
-.program-foot-actions .btn,
-.program-foot-actions .tool-btn { margin-left: 0.4rem; }
 .tool-btn {
   border: 1px solid var(--line-strong);
   background: rgba(255, 255, 255, 0.04);
@@ -1424,29 +1450,26 @@ h1, h2, h3, p { margin-top: 0; }
   white-space: nowrap;
 }
 
-/* ------------------------------------------------------------------ 悬浮设置窗（默认停靠右下角） */
+/* ------------------------------------------------------------------ 单个可拖动表单式控制台（默认停靠右下角） */
 
-.settings-window {
+.control-window {
   right: 0.9rem;
   bottom: 5rem;
-  width: min(42rem, calc(100vw - 1.8rem));
-  max-height: min(86vh, 48rem);
+  width: min(44rem, calc(100vw - 1.8rem));
+  max-height: min(88vh, 52rem);
   display: none;
 }
-.settings-window.is-open { display: flex; }
+.control-window.is-open { display: flex; }
+
 .drawer-kicker {
   color: var(--gold);
   font-size: 0.62rem;
   letter-spacing: 0.28em;
   line-height: 1.4;
 }
-.drawer-title {
-  margin: 0.28rem 0 0;
-  font-size: 1.3rem;
-  letter-spacing: 0.06em;
-  line-height: 1.3;
-}
-.settings-tabs {
+
+/* 表单顶部目录：只负责滚动定位，所有分区始终同时显示在下方表单里 */
+.panel-nav {
   flex: none;
   display: flex;
   align-items: stretch;
@@ -1458,39 +1481,98 @@ h1, h2, h3, p { margin-top: 0; }
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
-.settings-tabs::-webkit-scrollbar { display: none; }
-.tab-btn {
+.panel-nav::-webkit-scrollbar { display: none; }
+.nav-btn {
   flex: 1 0 auto;
-  min-height: 2.8rem;
-  padding: 0.45rem 0.85rem;
+  min-height: 2.7rem;
+  padding: 0.4rem 0.8rem;
   border-radius: 0.4rem;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.03);
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   font-weight: 600;
   letter-spacing: 0.03em;
   line-height: 1.3;
   white-space: nowrap;
   touch-action: manipulation;
 }
-.tab-btn.is-active { color: #1a1408; background: var(--gold); border-color: var(--gold); }
-.tab-btn.tab-action { color: var(--gold-bright); border-color: rgba(233, 183, 92, 0.42); background: transparent; }
+.nav-btn.is-active { color: #1a1408; background: var(--gold); border-color: var(--gold); }
 @media (hover: hover) {
-  .tab-btn:hover { background: var(--panel-2); color: var(--text); }
-  .tab-btn.is-active:hover { background: var(--gold-bright); color: #1a1408; }
-  .tab-btn.tab-action:hover { background: rgba(233, 183, 92, 0.12); }
+  .nav-btn:hover { background: var(--panel-2); color: var(--text); }
+  .nav-btn.is-active:hover { background: var(--gold-bright); color: #1a1408; }
 }
-.drawer-body {
+
+.panel-body {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 0.95rem 1.3rem 1.9rem;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
+
+/* 表单分区 */
+.form-section {
+  padding: 0.95rem 1.25rem 1.15rem;
+  border-bottom: 1px solid var(--line);
+}
+.form-section:last-child { border-bottom: 0; }
+.form-section-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.6rem;
+  margin-bottom: 0.6rem;
+}
+.form-step {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.8rem;
+  height: 1.55rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  border: 1px solid rgba(233, 183, 92, 0.45);
+  background: rgba(233, 183, 92, 0.1);
+  color: var(--gold-bright);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+.form-section-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.35;
+  color: var(--text);
+}
+.form-section-head .stage-pill { margin-left: auto; }
+
+.form-program-list {
+  max-height: min(45vh, 24rem);
+  margin: 0 0 0.35rem;
+  padding: 0.5rem 0.45rem 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: rgba(0, 0, 0, 0.14);
+}
+.form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+.form-section-content .panel-intro { margin-bottom: 0.4rem; }
+.form-section-content .panel-section:last-child { padding-bottom: 0.2rem; }
 
 /* 导入面板 */
 .import-pick-btn {
@@ -1979,8 +2061,7 @@ h1, h2, h3, p { margin-top: 0; }
   .dock-left { left: 0.6rem; }
   .dock-right { right: 0.6rem; }
   .dock-btn { min-height: 2.9rem; padding: 0 0.8rem; font-size: 0.92rem; }
-  .program-window { left: 0.6rem; bottom: 4.2rem; width: min(25rem, calc(100vw - 1.2rem)); max-height: 62vh; }
-  .settings-window { right: 0.6rem; bottom: 4.2rem; width: calc(100vw - 1.2rem); max-height: 82vh; }
+  .control-window { right: 0.6rem; bottom: 4.2rem; width: calc(100vw - 1.2rem); max-height: 82vh; }
   .import-overlay { bottom: 4.2rem; }
   .end-show-btn { top: 0.6rem; right: 0.6rem; padding: 0.7rem 0.95rem; font-size: 0.94rem; }
 }
@@ -1993,8 +2074,8 @@ h1, h2, h3, p { margin-top: 0; }
   .audio-volume-row { margin-top: 1rem; }
   .overlay-title { font-size: clamp(2.4rem, 6vw, 5.2rem); }
   .overlay-content { padding-bottom: 7rem; }
-  .program-window { max-height: min(58vh, 24rem); }
-  .settings-window { max-height: 88vh; }
+  .control-window { max-height: 88vh; }
+  .form-program-list { max-height: min(38vh, 19rem); }
 }
 
 /* ------------------------------------------------------------------ 触屏优先：放大可点击区域与滑块 */
@@ -2007,8 +2088,7 @@ h1, h2, h3, p { margin-top: 0; }
     font-size: 1.04rem;
   }
   .float-window { max-width: calc(100vw - 1.2rem); }
-  .program-window { width: min(30rem, calc(100vw - 1.2rem)); }
-  .settings-window { width: min(44rem, calc(100vw - 1.2rem)); }
+  .control-window { width: min(46rem, calc(100vw - 1.2rem)); }
   .icon-btn {
     min-width: 3.2rem;
     height: 3.2rem;
@@ -2024,13 +2104,18 @@ h1, h2, h3, p { margin-top: 0; }
     margin-left: 0.22rem;
     font-size: 0.95rem;
   }
-  .tab-btn {
-    min-height: 3.2rem;
-    padding: 0.5rem 1rem;
-    font-size: 0.98rem;
+  .nav-btn {
+    min-height: 3.15rem;
+    padding: 0.5rem 0.95rem;
+    font-size: 0.96rem;
   }
-  .settings-tabs { gap: 0.5rem; padding: 0.6rem 0.7rem; }
-  .drawer-body { padding: 1rem 1.15rem 2rem; }
+  .panel-nav { gap: 0.5rem; padding: 0.6rem 0.7rem; }
+  .form-section { padding: 1rem 1.15rem 1.25rem; }
+  .form-program-list { max-height: min(42vh, 22rem); }
+  .stage-marker { padding: 0.65rem 0.75rem; }
+  .form-actions { gap: 0.5rem; }
+  .form-actions .btn,
+  .form-actions .tool-btn { min-height: 2.9rem; }
   .btn { min-height: 2.95rem; }
   .btn-small { min-height: 2.7rem; }
   .chip-btn { min-height: 2.75rem; padding: 0.45rem 0.9rem; font-size: 0.9rem; }
@@ -2061,8 +2146,6 @@ h1, h2, h3, p { margin-top: 0; }
   .select-input { min-height: 3.05rem; font-size: 1rem; }
   .check-row { padding: 0.3rem 0; font-size: 0.98rem; }
   .check-row input[type="checkbox"] { width: 1.5rem; height: 1.5rem; margin-top: 0.12rem; }
-  .program-foot .btn,
-  .program-foot .tool-btn { min-height: 2.9rem; }
   .end-show-btn { min-height: 3.2rem; }
 }
 

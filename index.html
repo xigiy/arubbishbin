@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./assets/app.css">
 </head>
 <body>
-  <div id="app" class="app sidebar-hidden">
+  <div id="app" class="app">
     <!-- ============================ 主舞台（全屏） ============================ -->
     <main id="stage" class="stage" aria-label="播放区">
       <!-- 空状态：引导导入 -->
@@ -25,7 +25,7 @@
         <p class="onboarding-note">音频 mp3 / wav / ogg / flac / m4a / aac · 视频 mp4 / webm / mov / mkv · HTML · 图片 · .url 快捷方式</p>
         <div class="onboarding-steps">
           <div class="onboarding-step"><span>01</span>导入文件夹，分片写入本地缓存</div>
-          <div class="onboarding-step"><span>02</span>在「设置」里确认开场 / 过场 / 结束音乐</div>
+          <div class="onboarding-step"><span>02</span>在控制台里确认暖场 / 开场 / 过场 / 结束音乐</div>
           <div class="onboarding-step"><span>03</span>开场屏点击开始，从节目单直接换节目</div>
         </div>
       </section>
@@ -198,67 +198,58 @@
     </section>
 
     <!-- ============================ 左下角悬浮按钮 ============================ -->
-    <nav id="dock-left" class="dock dock-left" aria-label="节目单与换节目">
-      <button id="btn-show-sidebar" class="dock-btn dock-btn-primary" type="button" aria-expanded="false" title="展开或收起节目单">☰ 节目单</button>
+    <nav id="dock-left" class="dock dock-left" aria-label="控制台与换节目">
+      <button id="btn-show-sidebar" class="dock-btn dock-btn-primary" type="button" aria-expanded="false" title="打开或收起控制台（节目单 / 导入 / 流程 / 播放 / 缓存）">☰ 控制台</button>
       <button id="btn-quick-prev" class="dock-btn" type="button" title="上一个节目" disabled>◁ 上一个</button>
     </nav>
 
     <!-- ============================ 右下角悬浮按钮 ============================ -->
     <nav id="dock-right" class="dock dock-right" aria-label="换节目与设置">
       <button id="btn-quick-next" class="dock-btn" type="button" title="下一个节目" disabled>下一个 ▷</button>
-      <button id="btn-open-settings" class="dock-btn dock-btn-primary" type="button" title="打开设置（导入 / 流程 / 播放 / 缓存）">⚙︎ 设置</button>
+      <button id="btn-open-settings" class="dock-btn dock-btn-primary" type="button" aria-expanded="false" title="打开或收起控制台并定位到流程设置">⚙︎ 设置</button>
     </nav>
 
-    <!-- ============================ 悬浮节目单（默认停靠左下角） ============================ -->
-    <aside id="sidebar" class="float-window program-window" aria-label="节目单" aria-hidden="false">
+    <!-- ============================ 单个表单式悬浮窗（可拖动，默认停靠右下角） ============================ -->
+    <aside id="control-panel" class="float-window control-window" aria-label="舞台控制台" aria-hidden="true">
       <header class="float-head" data-drag-handle>
         <div class="float-title-wrap">
           <span class="float-grip" aria-hidden="true"></span>
           <div>
-            <div class="float-kicker">PLAYLIST</div>
-            <h2 class="float-title">节目单</h2>
+            <div class="float-kicker">STAGE CONTROL</div>
+            <h2 class="float-title">舞台控制台</h2>
           </div>
         </div>
-        <div class="float-head-actions">
-          <button id="btn-toggle-sidebar" class="icon-btn float-close" type="button" title="收起节目单" aria-label="收起节目单">×</button>
-        </div>
+        <button id="panel-close" class="icon-btn float-close" type="button" title="收起控制台" aria-label="收起控制台">×</button>
       </header>
-      <input id="folder-input" class="visually-hidden-file" type="file" webkitdirectory directory multiple tabindex="-1" aria-hidden="true">
-      <div class="program-bar">
-        <span id="stage-pill" class="stage-pill">待导入</span>
-        <span id="program-count" class="muted small">0 个节目</span>
+      <nav id="panel-nav" class="panel-nav" aria-label="表单分区跳转">
+        <button id="btn-nav-programs" class="nav-btn is-active" type="button" data-jump="programs" aria-current="true">节目单</button>
+        <button id="btn-import" class="nav-btn" type="button" data-jump="import" aria-current="false">导入</button>
+        <button id="btn-flow" class="nav-btn" type="button" data-jump="flow" aria-current="false">流程设置</button>
+        <button id="btn-settings" class="nav-btn" type="button" data-jump="settings" aria-current="false">播放设置</button>
+        <button id="btn-cache" class="nav-btn" type="button" data-jump="cache" aria-current="false">缓存管理</button>
+      </nav>
+      <div id="panel-body" class="panel-body">
+        <section id="section-programs" class="form-section form-section-programs" data-section="programs" aria-label="节目单">
+          <div class="form-section-head">
+            <span class="form-step" aria-hidden="true">01</span>
+            <h2 class="form-section-title">节目单</h2>
+            <span id="stage-pill" class="stage-pill">待导入</span>
+            <span id="program-count" class="muted small">0 个节目</span>
+          </div>
+          <div id="program-list" class="program-list form-program-list" aria-label="节目列表"></div>
+          <div class="form-actions">
+            <button id="btn-import-quick" class="btn btn-primary btn-small" type="button" title="选择文件夹导入节目">＋ 导入</button>
+            <button id="btn-add-web" class="tool-btn tool-btn-small" type="button" title="手动添加网页节目">＋ 添加网页</button>
+            <button id="btn-fullscreen-side" class="tool-btn tool-btn-small" type="button">全屏显示</button>
+          </div>
+          <div id="stage-note" class="stage-note">导入后进入开场屏</div>
+        </section>
+        <div id="panel-sections"></div>
       </div>
-      <div id="program-list" class="program-list" aria-label="节目列表"></div>
-      <footer class="program-foot">
-        <span id="stage-note" class="stage-note">本地缓存 · 离线可用</span>
-        <div class="program-foot-actions">
-          <button id="btn-import-quick" class="btn btn-primary btn-small" type="button" title="选择文件夹导入节目">＋ 导入</button>
-          <button id="btn-fullscreen-side" class="tool-btn tool-btn-small" type="button">全屏显示</button>
-        </div>
-      </footer>
     </aside>
 
-    <!-- ============================ 悬浮设置窗（默认停靠右下角） ============================ -->
-    <aside id="drawer" class="float-window settings-window" aria-label="设置" aria-hidden="true">
-      <header class="float-head" data-drag-handle>
-        <div class="float-title-wrap">
-          <span class="float-grip" aria-hidden="true"></span>
-          <div>
-            <div class="float-kicker">STAGE SETTINGS</div>
-            <h2 id="drawer-title" class="float-title">设置</h2>
-          </div>
-        </div>
-        <button id="drawer-close" class="icon-btn float-close" type="button" title="关闭设置" aria-label="关闭设置">×</button>
-      </header>
-      <nav id="drawer-tabs" class="settings-tabs" role="tablist" aria-label="设置分类">
-        <button id="btn-import" class="tab-btn" type="button" role="tab" data-panel="import" aria-selected="false">导入</button>
-        <button id="btn-flow" class="tab-btn" type="button" role="tab" data-panel="flow" aria-selected="false">流程设置</button>
-        <button id="btn-settings" class="tab-btn" type="button" role="tab" data-panel="settings" aria-selected="false">播放设置</button>
-        <button id="btn-cache" class="tab-btn" type="button" role="tab" data-panel="cache" aria-selected="false">缓存管理</button>
-        <button id="btn-add-web" class="tab-btn tab-action" type="button">添加网页</button>
-      </nav>
-      <div id="drawer-body" class="drawer-body"></div>
-    </aside>
+    <!-- 全局文件夹选择器：不依赖控制台窗口是否打开（引导页 / 控制台都可触发） -->
+    <input id="folder-input" class="visually-hidden-file" type="file" webkitdirectory directory multiple tabindex="-1" aria-hidden="true">
 
     <!-- ============================ 导入进度悬浮窗 ============================ -->
     <div id="import-overlay" class="import-overlay is-hidden" role="dialog" aria-labelledby="import-title">

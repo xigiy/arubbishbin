@@ -23,7 +23,7 @@ import {
 import type {
   FlowConfig,
   ImportProgress,
-  PanelName,
+  PanelSection,
   PersistedState,
   PlayerSnapshot,
   Program,
@@ -67,8 +67,7 @@ class StageApp implements AppApi {
   /** 各角色上一次随机到的曲目，尽量不连续重复 */
   private lastRolePickId: Partial<Record<RoleName, string>> = {};
 
-  // 界面状态
-  private sidebarHidden = true;
+  // 界面状态（单个表单式控制台窗口是否打开由 PanelManager 管理）
   private initialized = false;
   private clearing = false;
   private playToken = 0;
@@ -143,11 +142,11 @@ class StageApp implements AppApi {
     this.programList = new ProgramList(this, byId('program-list'), byId('program-count'));
     this.panels = new PanelManager(
       this,
-      byId('drawer'),
-      byId('drawer-title'),
-      byId('drawer-body'),
-      byId('drawer-close'),
-      byId('drawer-tabs')
+      byId('control-panel'),
+      byId('panel-body'),
+      byId('panel-close'),
+      byId('panel-sections'),
+      byId('panel-nav')
     );
 
     this.bindUi();
@@ -187,19 +186,11 @@ class StageApp implements AppApi {
       this.importCancelBtn.textContent = '正在取消…';
     });
 
-    // 角落悬浮按钮与悬浮窗控制
-    byId('btn-toggle-sidebar').addEventListener('click', () => this.toggleSidebar());
-    byId('btn-show-sidebar').addEventListener('click', () => this.toggleSidebar());
+    // 角落悬浮按钮：两个入口都打开同一个表单式控制台，分别定位到节目单 / 流程设置
+    byId('btn-show-sidebar').addEventListener('click', () => this.togglePanel('programs'));
+    byId('btn-open-settings').addEventListener('click', () => this.togglePanel('flow'));
     byId('btn-fullscreen-side').addEventListener('click', () => this.toggleFullscreen());
     byId('btn-add-web').addEventListener('click', () => { void this.addWebProgram(); });
-    byId('btn-open-settings').addEventListener('click', () => {
-      if (this.panels.isOpen()) {
-        this.panels.close();
-        return;
-      }
-      const fallback: PanelName = this.programs.length ? 'flow' : 'import';
-      this.openPanel(this.panels.getLastPanel() || fallback);
-    });
 
     // 首次用户交互：尝试解除浏览器自动播放限制
     window.addEventListener('pointerdown', this.onUserGesture, true);
@@ -279,8 +270,7 @@ class StageApp implements AppApi {
     this.openingMusicActive = false;
     this.rolePick = null;
 
-    // 节目单悬浮窗默认收起；只有恢复到过场阶段时才展开，方便直接点节目
-    this.sidebarHidden = true;
+    // 控制台悬浮窗默认收起；只有恢复到过场阶段时才展开，方便直接点节目
     let stage: Stage = saved.stage;
     const savedCurrent = saved.currentProgramId ? this.getProgram(saved.currentProgramId) || null : null;
     let current: Program | null = savedCurrent;
@@ -318,7 +308,7 @@ class StageApp implements AppApi {
     }
 
     if (stage === 'INTERLUDE') {
-      this.sidebarHidden = false;
+      this.panels.open('programs');
       this.state = { stage: 'INTERLUDE', currentProgramId: null, currentTime: 0, endingClosed: false, audioOnly: this.audioOnly };
       this.renderAll();
       this.persistStateNow();
@@ -368,6 +358,26 @@ class StageApp implements AppApi {
     });
     this.orderedCache = out;
     return out;
+  }
+
+  getStagePrograms(): Program[] {
+    const all = this.getOrderedPrograms();
+    const out: Program[] = [];
+    for (let i = 0; i < all.length; i++) {
+      if (!this.isRoleMusicProgram(all[i])) out.push(all[i]);
+    }
+    return out;
+  }
+
+  /** 角色音乐（路径识别为角色文件夹/文件名，或被配置为任一角色曲目）只在流程设置与缓存管理中管理，不进节目单 */
+  private isRoleMusicProgram(program: Program): boolean {
+    if (!isMediaProgram(program)) return false;
+    if (detectRoleFromPath(program.relativePath)) return true;
+    for (let i = 0; i < ROLE_ORDER.length; i++) {
+      const track = getRoleConfig(this.config, ROLE_ORDER[i]);
+      if (track.programIds.indexOf(program.id) !== -1) return true;
+    }
+    return false;
   }
 
   getProgram(id: string): Program | undefined {
@@ -422,6 +432,10 @@ class StageApp implements AppApi {
     return candidates.length ? candidates[0] : null;
   }
 
+  getRolePool(role: RoleName): Program[] {
+    return this.roleCandidates(role).slice();
+  }
+
   /** 某角色当前可用的全部候选曲目（按配置顺序） */
   private roleCandidates(role: RoleName): Program[] {
     const track = getRoleConfig(this.config, role);
@@ -455,15 +469,15 @@ class StageApp implements AppApi {
   canMoveProgram(id: string, dir: -1 | 1): boolean {
     const program = this.getProgram(id);
     if (!program) return false;
-    const members = this.programs.filter((p) => p.group === program.group);
+    const members = this.getStagePrograms().filter((p) => p.group === program.group);
     const idx = members.findIndex((p) => p.id === id);
     if (idx === -1) return false;
     const target = idx + dir;
     return target >= 0 && target < members.length;
   }
 
-  isSidebarHidden(): boolean {
-    return this.sidebarHidden;
+  isPanelOpen(): boolean {
+    return this.panels.isOpen();
   }
 
   getOpeningAudioUi(): OpeningAudioUi {
@@ -537,8 +551,8 @@ class StageApp implements AppApi {
     this.currentProgramId = null;
     this.endingClosed = false;
     this.lastEscAt = 0;
-    // 进入过场时自动展开左下角节目单，方便直接点选下一个节目
-    this.sidebarHidden = false;
+    // 进入过场时自动展开控制台并定位到节目单，方便直接点选下一个节目
+    this.panels.open('programs');
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
     // 开场音乐淡出 → 过场音乐以配置的低音量循环（RolePlayer.setRole 内部先淡出旧曲目）
@@ -553,9 +567,9 @@ class StageApp implements AppApi {
       return;
     }
     if (this.previewRole) this.abortPreview();
-    // 从开场屏 / 过场 / 结束屏开始播放时自动收起节目单，避免遮挡画面；
-    // 已经在演出中、从展开的节目单里连续切歌时保持展开，方便继续换节目
-    if (this.stage !== 'PLAYING') this.sidebarHidden = true;
+    // 从开场屏 / 过场 / 结束屏开始播放时自动收起控制台，避免遮挡画面；
+    // 已经在演出中、从展开的控制台里连续切歌时保持展开，方便继续换节目
+    if (this.stage !== 'PLAYING') this.panels.dismiss();
     const token = ++this.playToken;
     this.currentProgramId = program.id;
     this.stage = 'PLAYING';
@@ -692,8 +706,8 @@ class StageApp implements AppApi {
     this.openingMusicActive = false;
     this.rolePick = null;
     this.lastEscAt = 0;
-    // 返回过场时自动展开节目单
-    this.sidebarHidden = false;
+    // 返回过场时自动展开控制台并定位到节目单
+    this.panels.open('programs');
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
     this.syncRoleForStage();
@@ -725,8 +739,8 @@ class StageApp implements AppApi {
     this.endingClosed = false;
     this.openingMusicActive = false;
     this.rolePick = null;
-    // 回到过场时自动展开节目单，方便直接点下一个节目
-    this.sidebarHidden = false;
+    // 回到过场时自动展开控制台并定位到节目单，方便直接点下一个节目
+    this.panels.open('programs');
     this.player.release();
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
@@ -743,8 +757,8 @@ class StageApp implements AppApi {
     this.openingMusicActive = false;
     this.rolePick = null;
     this.lastEscAt = 0;
-    // 结束屏时收起节目单
-    this.sidebarHidden = true;
+    // 结束屏时收起控制台
+    this.panels.dismiss();
     // 当前节目立即停止并释放全部资源
     this.player.release();
     this.persistStateNow({ currentTime: 0 });
@@ -991,7 +1005,7 @@ class StageApp implements AppApi {
   moveProgram(id: string, dir: -1 | 1): void {
     const program = this.getProgram(id);
     if (!program || !this.canMoveProgram(id, dir)) return;
-    const members = this.programs.filter((p) => p.group === program.group);
+    const members = this.getStagePrograms().filter((p) => p.group === program.group);
     const idx = members.findIndex((p) => p.id === id);
     const other = members[idx + dir];
     if (!other) return;
@@ -1191,7 +1205,7 @@ class StageApp implements AppApi {
   async clearAll(): Promise<void> {
     const ok = await confirmDialog({
       title: '清空全部缓存？',
-      message: '将删除所有节目及其缓存，并把开场 / 过场 / 结束音乐、开场屏与结束屏配置恢复为默认值，回到初始导入状态。\n此操作无法撤销。',
+      message: '将删除所有节目及其缓存，并把暖场 / 开场 / 过场 / 结束音乐、开场屏与结束屏配置恢复为默认值，回到初始导入状态。\n此操作无法撤销。',
       confirmText: '确认清空',
       cancelText: '取消',
       danger: true,
@@ -1233,10 +1247,9 @@ class StageApp implements AppApi {
     this.lastRolePickId = {};
     this.state = createDefaultState();
     this.lastEscAt = 0;
-    this.sidebarHidden = true;
     this.clearing = false;
 
-    this.panels.close(); // 关闭设置悬浮窗并刷新界面
+    this.panels.dismiss(); // 收起控制台并刷新界面
     this.renderAll();
     this.toast('缓存与流程配置已全部清空，已回到初始导入状态。', 'success', 3800);
   }
@@ -1249,7 +1262,7 @@ class StageApp implements AppApi {
     this.audioOnly = false;
     this.openingMusicActive = false;
     this.rolePick = null;
-    this.sidebarHidden = true;
+    this.panels.dismiss();
     this.player.release();
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
@@ -1258,23 +1271,24 @@ class StageApp implements AppApi {
 
   // ================================================================ AppApi：面板 / 窗口
 
-  openPanel(name: PanelName): void {
-    this.panels.open(name);
+  openPanel(section?: PanelSection): void {
+    this.panels.open(section);
+    this.stageView.render();
   }
 
-  closeDrawer(): void {
+  closePanel(): void {
     this.panels.close();
+  }
+
+  togglePanel(section?: PanelSection): void {
+    this.panels.toggle(section || this.panels.getActiveSection());
+    this.stageView.render();
   }
 
   onPanelClosed(): void {
     if (!this.initialized) return;
     if (this.previewRole) this.abortPreview();
     this.syncRoleForStage();
-    this.stageView.render();
-  }
-
-  toggleSidebar(): void {
-    this.sidebarHidden = !this.sidebarHidden;
     this.stageView.render();
   }
 
@@ -1399,12 +1413,21 @@ class StageApp implements AppApi {
         if (!list || !list.length) continue;
         const key = ROLE_CONFIG_KEY[role];
         const cur = this.config[key];
-        if (cur.programId || cur.programIds.length) continue;
-        const ids = list.map((p) => p.id);
-        this.config = { ...this.config, [key]: { ...cur, programId: ids[0], programIds: ids } } as FlowConfig;
+        const ids = cur.programIds.slice();
+        // 角色文件夹里的新曲目追加进候选池；已有主曲目保持不变，不覆盖用户选择
+        let added = 0;
+        for (let j = 0; j < list.length; j++) {
+          if (ids.indexOf(list[j].id) === -1) {
+            ids.push(list[j].id);
+            added++;
+          }
+        }
+        if (!added) continue;
+        const keepPrimary = cur.programId && ids.indexOf(cur.programId) !== -1 ? cur.programId : ids[0];
+        this.config = { ...this.config, [key]: { ...cur, programId: keepPrimary, programIds: ids } } as FlowConfig;
         if (this.rolePick && this.rolePick.role === role) this.rolePick = null;
-        const label = list.length > 1
-          ? `${ROLE_LABEL[role]}《${list[0].name}》等 ${list.length} 首（每次随机）`
+        const label = ids.length > 1
+          ? `${ROLE_LABEL[role]}《${list[0].name}》等 ${ids.length} 首（每次随机）`
           : `${ROLE_LABEL[role]}《${list[0].name}》`;
         autoRoles.push(label);
       }
@@ -1415,7 +1438,7 @@ class StageApp implements AppApi {
         this.currentProgramId = null;
         this.endingClosed = false;
         this.audioOnly = false;
-        this.sidebarHidden = true;
+        this.panels.dismiss();
         this.persistStateNow({ currentTime: 0 });
         this.renderAll();
         this.panels.refreshIfOpen();
@@ -1761,7 +1784,7 @@ class StageApp implements AppApi {
 
   /** 播放顺序中的前后可播放节目（跳过「跳转新窗口」类型的网页节目） */
   private getAdjacent(id: string, dir: -1 | 1): Program | null {
-    const list = this.getOrderedPrograms().filter((p) => !(p.type === 'web' && p.openMode === 'window'));
+    const list = this.getStagePrograms().filter((p) => !(p.type === 'web' && p.openMode === 'window'));
     const idx = list.findIndex((p) => p.id === id);
     if (idx === -1) return null;
     const target = idx + dir;

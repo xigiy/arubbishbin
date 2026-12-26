@@ -14,51 +14,94 @@ export class ProgramList {
   ) {}
 
   render(): void {
-    const ordered = this.app.getOrderedPrograms();
+    // 角色音乐（暖场 / 开场 / 过场 / 结束）不在节目单中逐条显示，只在上下两端的「开场屏 / 结束屏」标记里摘要
+    const ordered = this.app.getStagePrograms();
     const totalSize = ordered.reduce((sum, p) => sum + p.size, 0);
     this.countEl.textContent = ordered.length ? `${ordered.length} 个节目 · ${formatBytes(totalSize)}` : '0 个节目';
     clearNode(this.container);
 
+    this.container.appendChild(this.buildStageMarker('opening'));
+
     if (!ordered.length) {
       this.container.appendChild(
-        E('div', { class: 'list-empty' },
+        E('div', { class: 'list-empty list-empty-compact' },
           E('div', { class: 'list-empty-mark', text: '◇' }),
-          E('div', { class: 'list-empty-title', text: '节目单还是空的' }),
-          E('div', { class: 'list-empty-sub', text: '点击上方「导入文件夹」，或选择「添加网页」' })
+          E('div', { class: 'list-empty-title', text: '暂无普通节目' }),
+          E('div', { class: 'list-empty-sub', text: '角色音乐不在节目单中显示，可在下方「流程设置」中管理；点击「＋ 导入」添加节目，或「＋ 添加网页」' })
         )
       );
-      return;
-    }
-
-    // ordered 已按「分组首次出现顺序 + 组内 order」展开，因此相邻同名分组即同一组
-    const groups: Array<{ name: string; items: Program[] }> = [];
-    for (let i = 0; i < ordered.length; i++) {
-      const p = ordered[i];
-      const last = groups.length ? groups[groups.length - 1] : null;
-      if (last && last.name === p.group) last.items.push(p);
-      else groups.push({ name: p.group, items: [p] });
-    }
-
-    const currentId = this.app.getStage() === 'PLAYING' && this.app.getCurrentProgram() ? this.app.getCurrentProgram()!.id : null;
-    let displayIndex = 0;
-
-    for (let g = 0; g < groups.length; g++) {
-      const group = groups[g];
-      const section = E('section', { class: 'program-group', 'aria-label': '分组 ' + group.name });
-      section.appendChild(
-        E('div', { class: 'group-head' },
-          E('span', { class: 'group-glyph', text: '▸' }),
-          E('span', { class: 'group-name', title: group.name, text: group.name }),
-          E('span', { class: 'group-count', text: String(group.items.length) })
-        )
-      );
-
-      for (let i = 0; i < group.items.length; i++) {
-        displayIndex++;
-        section.appendChild(this.buildRow(group.items[i], displayIndex, currentId));
+    } else {
+      // ordered 已按「分组首次出现顺序 + 组内 order」展开，因此相邻同名分组即同一组
+      const groups: Array<{ name: string; items: Program[] }> = [];
+      for (let i = 0; i < ordered.length; i++) {
+        const p = ordered[i];
+        const last = groups.length ? groups[groups.length - 1] : null;
+        if (last && last.name === p.group) last.items.push(p);
+        else groups.push({ name: p.group, items: [p] });
       }
-      this.container.appendChild(section);
+
+      const currentId = this.app.getStage() === 'PLAYING' && this.app.getCurrentProgram() ? this.app.getCurrentProgram()!.id : null;
+      let displayIndex = 0;
+
+      for (let g = 0; g < groups.length; g++) {
+        const group = groups[g];
+        const section = E('section', { class: 'program-group', 'aria-label': '分组 ' + group.name });
+        section.appendChild(
+          E('div', { class: 'group-head' },
+            E('span', { class: 'group-glyph', text: '▸' }),
+            E('span', { class: 'group-name', title: group.name, text: group.name }),
+            E('span', { class: 'group-count', text: String(group.items.length) })
+          )
+        );
+
+        for (let i = 0; i < group.items.length; i++) {
+          displayIndex++;
+          section.appendChild(this.buildRow(group.items[i], displayIndex, currentId));
+        }
+        this.container.appendChild(section);
+      }
     }
+
+    this.container.appendChild(this.buildStageMarker('ending'));
+  }
+
+  /** 节目单起止标记：开场屏（含暖场 / 开场音乐摘要）与结束屏（含结束音乐摘要） */
+  private buildStageMarker(kind: 'opening' | 'ending'): HTMLElement {
+    const stage = this.app.getStage();
+    const active = stage === (kind === 'opening' ? 'OPENING' : 'ENDING');
+    const parts: string[] = [];
+    let label = '开场屏';
+    let tag = '开场';
+    if (kind === 'opening') {
+      const warm = this.app.getRolePool('warmup');
+      const opening = this.app.getRolePool('opening');
+      if (warm.length) parts.push('暖场：' + this.poolSummary(warm));
+      if (opening.length) parts.push('开场：' + this.poolSummary(opening));
+      if (!parts.length) parts.push('未配置角色音乐');
+    } else {
+      label = '结束屏';
+      tag = '结束';
+      const ending = this.app.getRolePool('ending');
+      parts.push(ending.length ? '结束：' + this.poolSummary(ending) : '未配置结束音乐');
+    }
+    return E('div', {
+      class: 'stage-marker stage-marker-' + kind + (active ? ' is-active' : ''),
+      'data-stage-marker': kind,
+      'aria-label': label + '：' + parts.join('；'),
+    },
+      E('span', { class: 'stage-marker-badge', text: tag }),
+      E('span', { class: 'stage-marker-main' },
+        E('span', { class: 'stage-marker-title', text: label }),
+        E('span', { class: 'stage-marker-meta', text: parts.join(' · ') })
+      ),
+      E('span', { class: 'stage-marker-flag', text: active ? '当前' : '' })
+    );
+  }
+
+  private poolSummary(pool: Program[]): string {
+    if (!pool.length) return '';
+    if (pool.length === 1) return pool[0].name;
+    return `${pool[0].name} 等 ${pool.length} 首`;
   }
 
   private buildRow(p: Program, displayIndex: number, currentId: string | null): HTMLElement {

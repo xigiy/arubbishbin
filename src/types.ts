@@ -97,7 +97,8 @@ export interface PersistedState {
   audioOnly: boolean;
 }
 
-export type PanelName = 'import' | 'flow' | 'settings' | 'cache';
+/** 单个表单式控制台内的分区（也是滚动定位的锚点） */
+export type PanelSection = 'programs' | 'import' | 'flow' | 'settings' | 'cache';
 
 export type PlayerKind = 'idle' | 'audio' | 'video' | 'image' | 'html' | 'web';
 

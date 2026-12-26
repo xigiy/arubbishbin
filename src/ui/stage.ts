@@ -7,15 +7,12 @@ import { STAGE_LABEL, TYPE_LABEL } from '../constants';
 import type { PlayerSnapshot, Program } from '../types';
 import { formatTime, setText, toggleClass } from '../utils';
 import { byId } from './dom';
-import { bindFloatWindow, type FloatWindowHandle } from './floatWindow';
 
 const TOPBAR_HIDE_MS = 3600;
 const CONTROLS_HIDE_MS = 3000;
 
 export class StageView {
   // 布局
-  private readonly appEl = byId('app');
-  private readonly sidebarEl = byId('sidebar');
   private readonly onboarding = byId('onboarding');
   private readonly interludeScreen = byId('interlude-screen');
   private readonly playerSurface = byId('player-surface');
@@ -24,6 +21,7 @@ export class StageView {
   private readonly endingOverlay = byId('ending-overlay');
   private readonly endShowBtn = byId<HTMLButtonElement>('btn-end-show');
   private readonly showSidebarBtn = byId<HTMLButtonElement>('btn-show-sidebar');
+  private readonly openSettingsBtn = byId<HTMLButtonElement>('btn-open-settings');
   private readonly quickPrevBtn = byId<HTMLButtonElement>('btn-quick-prev');
   private readonly quickNextBtn = byId<HTMLButtonElement>('btn-quick-next');
   private readonly stagePill = byId('stage-pill');
@@ -103,8 +101,6 @@ export class StageView {
 
   private readonly btnFullscreenSide = byId<HTMLButtonElement>('btn-fullscreen-side');
 
-  private readonly programFloat: FloatWindowHandle;
-  private lastProgramClosed: boolean | null = null;
   private openingFrameUrl: string | null = null;
   private lastTopbarKey = '';
   private topbarTimer: number | null = null;
@@ -112,9 +108,6 @@ export class StageView {
   private controlsPoke = false;
 
   constructor(private readonly app: AppApi) {
-    // 节目单悬浮窗：默认停靠左下角，支持按住标题栏拖动并记忆位置
-    const programHandle = this.sidebarEl.querySelector('[data-drag-handle]') as HTMLElement | null;
-    this.programFloat = bindFloatWindow(this.sidebarEl, programHandle || this.sidebarEl, 'stage-player.float.program');
     this.bindControls();
     this.bindStagePointers();
     this.updateFullscreenLabels();
@@ -196,14 +189,12 @@ export class StageView {
     const interludeVisible = hasPrograms && stage === 'INTERLUDE';
     const playerVisible = hasPrograms && stage === 'PLAYING';
 
-    // 节目单悬浮窗收起 / 展开（sidebar-hidden 类用于隐藏悬浮窗）
-    const programClosed = this.app.isSidebarHidden();
-    toggleClass(this.appEl, 'sidebar-hidden', programClosed);
-    toggleClass(this.showSidebarBtn, 'is-active', !programClosed);
-    this.showSidebarBtn.setAttribute('aria-expanded', programClosed ? 'false' : 'true');
-    // 从隐藏变为显示时，恢复上次拖动后记住的位置（没有记录则保持左下角默认停靠）
-    if (!programClosed && this.lastProgramClosed !== false) this.programFloat.applyStored();
-    this.lastProgramClosed = programClosed;
+    // 角落入口高亮：单个控制台窗口打开时「控制台」「设置」两个入口同时点亮
+    const panelOpen = this.app.isPanelOpen();
+    toggleClass(this.showSidebarBtn, 'is-active', panelOpen);
+    this.showSidebarBtn.setAttribute('aria-expanded', panelOpen ? 'true' : 'false');
+    toggleClass(this.openSettingsBtn, 'is-active', panelOpen);
+    this.openSettingsBtn.setAttribute('aria-expanded', panelOpen ? 'true' : 'false');
 
     // 主区域各层
     this.setOnboardingVisible(!hasPrograms);

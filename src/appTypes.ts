@@ -2,7 +2,7 @@
 
 import type {
   FlowConfig,
-  PanelName,
+  PanelSection,
   PlayerSnapshot,
   Program,
   RoleName,
@@ -28,8 +28,10 @@ export interface OpeningAudioUi {
 export interface AppApi {
   // ---------- 只读状态 ----------
   getPrograms(): Program[];
-  /** 按分组展示顺序展开后的节目顺序（上一曲/下一曲、自动连播都以此为准） */
+  /** 按分组展示顺序展开后的全部节目（含角色音乐，用于缓存管理、角色选择等） */
   getOrderedPrograms(): Program[];
+  /** 节目单中实际展示的普通节目（已排除角色音乐；上一曲/下一曲、自动连播以此为准） */
+  getStagePrograms(): Program[];
   getProgram(id: string): Program | undefined;
   getConfig(): FlowConfig;
   getStage(): Stage;
@@ -41,8 +43,10 @@ export interface AppApi {
   getSupport(program: Program): SupportInfo;
   getRoleLabels(programId: string): string[];
   getRoleProgram(role: RoleName): Program | null;
+  /** 某角色当前的全部候选曲目（用于节目单上的开场屏 / 结束屏摘要） */
+  getRolePool(role: RoleName): Program[];
   canMoveProgram(id: string, dir: -1 | 1): boolean;
-  isSidebarHidden(): boolean;
+  isPanelOpen(): boolean;
   getOpeningAudioUi(): OpeningAudioUi;
   isEndingAudioHintVisible(): boolean;
   getImageUrlFor(id: string | null): string | null;
@@ -84,11 +88,15 @@ export interface AppApi {
   /** 二次确认后清空全部节目、缓存、流程配置与播放状态 */
   clearAll(): Promise<void>;
 
-  // ---------- 面板与窗口 ----------
-  openPanel(name: PanelName): void;
-  closeDrawer(): void;
+  // ---------- 表单式悬浮窗 ----------
+  /** 打开控制台；传入分区则滚动定位到对应表单分区 */
+  openPanel(section?: PanelSection): void;
+  /** 用户关闭控制台（停止试听并恢复当前阶段音乐） */
+  closePanel(): void;
+  /** 角落入口：未打开则打开并定位；已打开且停留在该分区则收起 */
+  togglePanel(section?: PanelSection): void;
+  /** 由控制台在用户关闭窗口时回调：停止试听并恢复当前阶段音乐 */
   onPanelClosed(): void;
-  toggleSidebar(): void;
   toggleFullscreen(): void;
   triggerImport(): void;
 
