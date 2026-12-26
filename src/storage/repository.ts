@@ -196,12 +196,24 @@ export function sanitizeFlowConfig(config: FlowConfig, programs: Program[]): boo
 
   for (const role of ROLE_ORDER) {
     const track = getRoleConfig(config, role);
-    if (track.programId) {
-      const p = byId.get(track.programId);
-      if (!p || !isMediaProgram(p)) {
-        track.programId = null;
+    // 收集有效候选（存在且为音频/视频），去重并保持原顺序
+    const srcIds = Array.isArray(track.programIds) ? track.programIds : [];
+    const valid: string[] = [];
+    for (let i = 0; i < srcIds.length; i++) {
+      const id = srcIds[i];
+      if (valid.indexOf(id) !== -1) {
         changed = true;
+        continue;
       }
+      const p = byId.get(id);
+      if (p && isMediaProgram(p)) valid.push(id);
+      else changed = true;
+    }
+    const nextPrimary = valid.length ? valid[0] : null;
+    if (valid.length !== srcIds.length || nextPrimary !== track.programId) {
+      track.programIds = valid;
+      track.programId = nextPrimary;
+      changed = true;
     }
   }
   if (config.openingBgImageId) {

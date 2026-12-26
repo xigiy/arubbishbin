@@ -1,0 +1,92 @@
+// “导入”设置面板：悬浮设置窗中的第一个标签页，负责触发文件夹导入并说明可识别格式与角色音乐命名规则。
+
+import type { AppApi } from '../appTypes';
+import type { PanelController } from './panels';
+import { E } from './dom';
+
+function infoSection(title: string, lines: string[], extra?: Node): HTMLElement {
+  const list = E('ul', { class: 'import-tips' });
+  for (let i = 0; i < lines.length; i++) list.appendChild(E('li', { text: lines[i] }));
+  const section = E('section', { class: 'panel-section' },
+    E('h3', { class: 'panel-section-title', text: title }),
+    list
+  );
+  if (extra) section.appendChild(extra);
+  return section;
+}
+
+export function renderImportPanel(app: AppApi, body: HTMLElement): PanelController {
+  const count = app.getPrograms().length;
+
+  const pickBtn = E('button', {
+    id: 'btn-import-pick',
+    class: 'btn btn-primary btn-block import-pick-btn',
+    type: 'button',
+    onClick: () => app.triggerImport(),
+  }, count > 0 ? '选择文件夹并追加导入' : '选择文件夹并导入');
+
+  const currentHint = count > 0
+    ? E('p', {
+        class: 'field-hint import-current-hint',
+        text: `当前已缓存 ${count} 个节目。再次导入会追加新节目，不会覆盖原有内容；如需重新开始，可到「缓存管理」清空全部缓存。`,
+      })
+    : E('p', {
+        class: 'field-hint import-current-hint',
+        text: '还没有节目。选择一个装有节目素材的文件夹开始筹备。',
+      });
+
+  const intro = E('section', { class: 'panel-section import-intro-section' },
+    E('h3', { class: 'panel-section-title', text: '从文件夹导入' }),
+    E('p', {
+      class: 'panel-section-desc',
+      text: '点击下方按钮选择整个文件夹（支持子文件夹，中文与带空格的文件名均可）。文件按原始相对路径读取，并按 5MB 分片写入浏览器本地缓存，不会一次性读入内存。',
+    }),
+    pickBtn,
+    currentHint
+  );
+
+  const formats = infoSection('可识别的类型', [
+    '音频：mp3 / wav / ogg / flac / m4a / aac',
+    '视频：mp4 / webm / mov / mkv（支持切换「仅播放音轨」）',
+    'HTML 页面：.html / .htm（以 iframe 沙箱嵌入播放，也可在流程设置中设为开场画面）',
+    '图片：jpg / jpeg / png / gif / webp（也可在流程设置中设为开场 / 结束屏背景）',
+    '网页：.url 快捷方式（默认新窗口打开），也可以在「添加网页」里手动填写网址',
+    '不支持的扩展名会在扫描时被忽略，并在导入结束的提示中给出数量',
+  ]);
+
+  const roles = infoSection('角色音乐自动识别（文件名前缀或子文件夹名）', [
+    '暖场音乐：文件名以 暖场 / warmup / prelude 开头，或放在 暖场音乐/、暖场/ 子文件夹里',
+    '开场音乐：文件名以 开场 / opening / intro 开头，或放在 开场音乐/、开场/ 子文件夹里',
+    '过场音乐：文件名以 过场 / interlude / transition / bgm 开头，或放在 过场音乐/、过场/ 子文件夹里',
+    '结束音乐：文件名以 结束 / ending / outro / finale 开头，或放在 结束音乐/、结束/ 子文件夹里',
+    '同一个角色文件夹里放多首（例如 过场音乐/ 下放 a.mp3、b.wav）时，全部作为候选曲目，每次进入对应阶段随机选一首',
+    '自动识别只填充尚未配置的角色；每个角色仍可单独选择、试听、清除，并设置音量与是否循环',
+    '被识别为角色音乐的文件仍然作为普通节目保留在节目单里，可以正常点播',
+  ]);
+
+  const syntax = infoSection('文件夹语法', [
+    '数字前缀排序并去掉前缀：1-视频1.mp4、2-歌曲.mp3、3-舞蹈.mp4 会按数字排在同目录最前面，节目中显示为 视频1、歌曲、舞蹈',
+    '中场休息：文件名是 中场休息 / 中场 / 幕间休息 / intermission / midway 的节目（如 中场休息.html）会插入节目单中间位置',
+    '角色文件夹：过场音乐/、暖场音乐/、开场音乐/、结束音乐/ 里的音视频会自动归入对应角色；多首时随机播放',
+    '角色文件名：开场音乐.mp3、结束音乐.mp3、暖场音乐.mp3、过场音乐.mp3 等前缀同样会被识别',
+    '未编号的文件按文件名的自然顺序排列；以上规则不区分大小写',
+  ]);
+
+  const downloadLink = E('a', {
+    id: 'link-test-data',
+    class: 'btn btn-ghost btn-small import-download-link',
+    href: 'stage-player-test-data.zip',
+    download: 'stage-player-test-data.zip',
+  }, '下载测试数据集 stage-player-test-data.zip');
+
+  const note = E('section', { class: 'panel-section' },
+    E('p', { class: 'panel-section-desc', text: '随项目附带一份测试数据集压缩包（含简单 HTML、短视频、音乐、图片、.url 网页快捷方式，以及数字前缀、中场休息和暖场 / 开场 / 过场 / 结束角色文件夹示例）。解压后选择其中的「舞台播放器测试素材」文件夹导入即可体验完整流程。' }),
+    E('div', { class: 'import-download-row' }, downloadLink),
+    E('p', { class: 'panel-section-desc panel-section-desc-small' },
+      '导入过程中会显示进度悬浮窗，可随时取消；取消或出错时本次已写入的分片与节目会全部回滚。'
+    )
+  );
+
+  body.appendChild(E('div', { class: 'import-panel' }, intro, formats, roles, syntax, note));
+  return {};
+}

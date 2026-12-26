@@ -16,6 +16,13 @@ export interface OpeningAudioUi {
   hint: boolean;
   muted: boolean;
   volume: number;
+  /** 当前开场屏实际播放的角色：暖场音乐或开场音乐 */
+  role: RoleName;
+  roleLabel: string;
+  /** 已点击「开始晚会」并正在播放开场音乐（再次点击 / 播完进入过场） */
+  openingMusicActive: boolean;
+  /** 正在播放暖场音乐（等待开始） */
+  warmupActive: boolean;
 }
 
 export interface AppApi {

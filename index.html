@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0b0c12">
   <title>舞台播放器 · 联欢晚会节目播放</title>
@@ -10,51 +10,8 @@
   <link rel="stylesheet" href="./assets/app.css">
 </head>
 <body>
-  <div id="app" class="app">
-    <!-- ============================ 侧边栏 ============================ -->
-    <aside id="sidebar" class="sidebar" aria-label="节目单与控制">
-      <header class="sidebar-head">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">◆</span>
-          <div class="brand-text">
-            <div class="brand-title">舞台播放器</div>
-            <div class="brand-sub">STAGE PLAYER</div>
-          </div>
-        </div>
-        <button id="btn-toggle-sidebar" class="icon-btn" type="button" title="收起节目单" aria-label="收起节目单">‹</button>
-      </header>
-
-      <div class="stage-row">
-        <span id="stage-pill" class="stage-pill">待导入</span>
-        <span class="stage-row-note" id="stage-note">本地缓存 · 离线可用</span>
-      </div>
-
-      <button id="btn-import" class="btn btn-primary btn-block btn-import" type="button">
-        <span class="btn-plus" aria-hidden="true">＋</span>导入文件夹
-      </button>
-      <input id="folder-input" class="visually-hidden-file" type="file" webkitdirectory directory multiple tabindex="-1" aria-hidden="true">
-
-      <div class="side-tools" role="group" aria-label="工具">
-        <button id="btn-flow" class="tool-btn" type="button">流程设置</button>
-        <button id="btn-settings" class="tool-btn" type="button">播放设置</button>
-        <button id="btn-cache" class="tool-btn" type="button">缓存管理</button>
-        <button id="btn-add-web" class="tool-btn" type="button">添加网页</button>
-      </div>
-
-      <div class="program-list-head">
-        <span class="program-list-title">节目单</span>
-        <span id="program-count" class="muted small">0 个节目</span>
-      </div>
-      <div id="program-list" class="program-list" aria-label="节目列表"></div>
-
-      <footer class="sidebar-foot">
-        <button id="btn-fullscreen-side" class="tool-btn tool-btn-wide" type="button">全屏显示</button>
-        <div class="shortcut-hint">空格 播放 / 暂停 · 开场屏 Enter / 空格开始</div>
-        <div class="shortcut-hint">Esc 连按两次 或 Ctrl+E：结束晚会</div>
-      </footer>
-    </aside>
-
-    <!-- ============================ 主舞台 ============================ -->
+  <div id="app" class="app sidebar-hidden">
+    <!-- ============================ 主舞台（全屏） ============================ -->
     <main id="stage" class="stage" aria-label="播放区">
       <!-- 空状态：引导导入 -->
       <section id="onboarding" class="onboarding">
@@ -68,8 +25,8 @@
         <p class="onboarding-note">音频 mp3 / wav / ogg / flac / m4a / aac · 视频 mp4 / webm / mov / mkv · HTML · 图片 · .url 快捷方式</p>
         <div class="onboarding-steps">
           <div class="onboarding-step"><span>01</span>导入文件夹，分片写入本地缓存</div>
-          <div class="onboarding-step"><span>02</span>在流程设置里确认开场 / 过场 / 结束音乐</div>
-          <div class="onboarding-step"><span>03</span>开场屏点击开始，进入节目单</div>
+          <div class="onboarding-step"><span>02</span>在「设置」里确认开场 / 过场 / 结束音乐</div>
+          <div class="onboarding-step"><span>03</span>开场屏点击开始，从节目单直接换节目</div>
         </div>
       </section>
 
@@ -99,10 +56,10 @@
             <span id="audio-dur" class="time">00:00</span>
           </div>
           <div class="transport">
-            <button id="audio-prev" class="ctrl-btn" type="button" title="上一曲" aria-label="上一曲">⏮</button>
-            <button id="audio-play" class="ctrl-btn ctrl-main" type="button" title="播放 / 暂停（空格）" aria-label="播放或暂停">▶</button>
-            <button id="audio-next" class="ctrl-btn" type="button" title="下一曲" aria-label="下一曲">⏭</button>
-            <button id="audio-stop" class="ctrl-btn ctrl-ghost" type="button" title="停止并返回过场" aria-label="停止并返回过场">■</button>
+            <button id="audio-prev" class="ctrl-btn" type="button" title="上一曲" aria-label="上一曲">◁</button>
+            <button id="audio-play" class="ctrl-btn ctrl-main" type="button" title="播放 / 暂停（空格）" aria-label="播放或暂停">▶︎</button>
+            <button id="audio-next" class="ctrl-btn" type="button" title="下一曲" aria-label="下一曲">▷</button>
+            <button id="audio-stop" class="ctrl-btn ctrl-ghost" type="button" title="停止并返回过场" aria-label="停止并返回过场">停止</button>
           </div>
           <div class="audio-volume-row">
             <button id="audio-mute" class="chip-btn" type="button" title="静音 / 取消静音">静音</button>
@@ -159,10 +116,10 @@
             <span id="video-dur" class="time">00:00</span>
           </div>
           <div class="vc-buttons">
-            <button id="video-prev" class="ctrl-btn ctrl-small" type="button" title="上一个节目" aria-label="上一个节目">⏮</button>
-            <button id="video-play" class="ctrl-btn ctrl-main ctrl-small" type="button" title="播放 / 暂停（空格）" aria-label="播放或暂停">▶</button>
-            <button id="video-next" class="ctrl-btn ctrl-small" type="button" title="下一个节目" aria-label="下一个节目">⏭</button>
-            <button id="video-stop" class="ctrl-btn ctrl-small ctrl-ghost" type="button" title="停止并返回过场" aria-label="停止并返回过场">■</button>
+            <button id="video-prev" class="ctrl-btn ctrl-small" type="button" title="上一个节目" aria-label="上一个节目">◁</button>
+            <button id="video-play" class="ctrl-btn ctrl-main ctrl-small" type="button" title="播放 / 暂停（空格）" aria-label="播放或暂停">▶︎</button>
+            <button id="video-next" class="ctrl-btn ctrl-small" type="button" title="下一个节目" aria-label="下一个节目">▷</button>
+            <button id="video-stop" class="ctrl-btn ctrl-small ctrl-ghost" type="button" title="停止并返回过场" aria-label="停止并返回过场">停止</button>
             <div class="vc-spacer"></div>
             <button id="video-audio-only" class="chip-btn" type="button" title="切换仅播放音轨" aria-pressed="false">仅播放音轨</button>
             <button id="video-mute" class="chip-btn" type="button" title="静音 / 取消静音">静音</button>
@@ -183,12 +140,9 @@
       <section id="black-screen" class="black-screen" aria-label="黑屏">
         <button id="btn-reopen-ending" class="black-hint" type="button">显示结束屏</button>
       </section>
-
-      <!-- 侧栏收起后的展开按钮 -->
-      <button id="btn-show-sidebar" class="show-sidebar-btn" type="button" title="展开节目单">› 节目单</button>
     </main>
 
-    <!-- ============================ 结束晚会按钮（常驻） ============================ -->
+    <!-- ============================ 结束晚会按钮（右上角常驻） ============================ -->
     <button id="btn-end-show" class="end-show-btn" type="button" title="结束晚会（Esc 连按两次 / Ctrl+E）">
       <span class="end-dot" aria-hidden="true"></span>结束晚会
     </button>
@@ -199,28 +153,21 @@
       <div class="overlay-scrim"></div>
       <iframe id="opening-html-frame" class="overlay-html-frame" title="开场屏自定义内容" sandbox="allow-scripts allow-forms allow-modals allow-popups" tabindex="-1"></iframe>
 
-      <div class="overlay-tools">
-        <button id="opening-tool-flow" class="overlay-tool" type="button">流程设置</button>
-        <button id="opening-tool-settings" class="overlay-tool" type="button">播放设置</button>
-        <button id="opening-tool-cache" class="overlay-tool" type="button">缓存管理</button>
-        <button id="opening-tool-fullscreen" class="overlay-tool" type="button">全屏</button>
-      </div>
-
       <div id="opening-brand" class="overlay-brand">舞台播放器<span>STAGE PLAYER</span></div>
 
       <div id="opening-content" class="overlay-content opening-content">
-        <div class="overlay-kicker">开 场</div>
+        <div id="opening-kicker" class="overlay-kicker">开 场</div>
         <h1 id="opening-title" class="overlay-title">XX 联欢会</h1>
         <div class="ornament" aria-hidden="true"><span></span><i>◆</i><span></span></div>
         <p id="opening-subtitle" class="overlay-subtitle">欢迎各位</p>
         <button id="btn-start-show" class="btn btn-primary btn-start" type="button">开始晚会</button>
-        <div class="start-hint">按 Enter / 空格 也可开始</div>
+        <div id="start-hint" class="start-hint">按 Enter / 空格，或点击按钮开始</div>
       </div>
 
       <div class="overlay-bottom">
         <div id="opening-audio-tools" class="opening-audio-tools">
           <button id="opening-mute" class="chip-btn chip-btn-dark" type="button">静音</button>
-          <label for="opening-volume" class="tool-label">开场音乐音量</label>
+          <label for="opening-volume" id="opening-volume-label" class="tool-label">开场音乐音量</label>
           <input id="opening-volume" class="vol vol-dark" type="range" min="0" max="100" value="100" aria-label="开场音乐音量">
         </div>
         <div id="opening-audio-hint" class="audio-hint hide">点击任意处开启声音</div>
@@ -231,13 +178,6 @@
     <section id="ending-overlay" class="overlay ending-overlay is-hidden" aria-label="结束屏" aria-hidden="true">
       <div id="ending-bg" class="overlay-bg"></div>
       <div class="overlay-scrim"></div>
-
-      <div class="overlay-tools">
-        <button id="ending-tool-flow" class="overlay-tool" type="button">流程设置</button>
-        <button id="ending-tool-settings" class="overlay-tool" type="button">播放设置</button>
-        <button id="ending-tool-cache" class="overlay-tool" type="button">缓存管理</button>
-        <button id="ending-tool-fullscreen" class="overlay-tool" type="button">全屏</button>
-      </div>
 
       <div class="overlay-brand">舞台播放器<span>STAGE PLAYER</span></div>
 
@@ -257,21 +197,71 @@
       </div>
     </section>
 
-    <!-- ============================ 侧边抽屉：设置面板 ============================ -->
-    <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
-    <aside id="drawer" class="drawer" aria-label="设置面板" aria-hidden="true">
-      <header class="drawer-head">
-        <div>
-          <div class="drawer-kicker">STAGE SETTINGS</div>
-          <h2 id="drawer-title" class="drawer-title">流程设置</h2>
+    <!-- ============================ 左下角悬浮按钮 ============================ -->
+    <nav id="dock-left" class="dock dock-left" aria-label="节目单与换节目">
+      <button id="btn-show-sidebar" class="dock-btn dock-btn-primary" type="button" aria-expanded="false" title="展开或收起节目单">☰ 节目单</button>
+      <button id="btn-quick-prev" class="dock-btn" type="button" title="上一个节目" disabled>◁ 上一个</button>
+    </nav>
+
+    <!-- ============================ 右下角悬浮按钮 ============================ -->
+    <nav id="dock-right" class="dock dock-right" aria-label="换节目与设置">
+      <button id="btn-quick-next" class="dock-btn" type="button" title="下一个节目" disabled>下一个 ▷</button>
+      <button id="btn-open-settings" class="dock-btn dock-btn-primary" type="button" title="打开设置（导入 / 流程 / 播放 / 缓存）">⚙︎ 设置</button>
+    </nav>
+
+    <!-- ============================ 悬浮节目单（默认停靠左下角） ============================ -->
+    <aside id="sidebar" class="float-window program-window" aria-label="节目单" aria-hidden="false">
+      <header class="float-head" data-drag-handle>
+        <div class="float-title-wrap">
+          <span class="float-grip" aria-hidden="true"></span>
+          <div>
+            <div class="float-kicker">PLAYLIST</div>
+            <h2 class="float-title">节目单</h2>
+          </div>
         </div>
-        <button id="drawer-close" class="btn btn-ghost btn-small" type="button">关闭</button>
+        <div class="float-head-actions">
+          <button id="btn-toggle-sidebar" class="icon-btn float-close" type="button" title="收起节目单" aria-label="收起节目单">×</button>
+        </div>
       </header>
+      <input id="folder-input" class="visually-hidden-file" type="file" webkitdirectory directory multiple tabindex="-1" aria-hidden="true">
+      <div class="program-bar">
+        <span id="stage-pill" class="stage-pill">待导入</span>
+        <span id="program-count" class="muted small">0 个节目</span>
+      </div>
+      <div id="program-list" class="program-list" aria-label="节目列表"></div>
+      <footer class="program-foot">
+        <span id="stage-note" class="stage-note">本地缓存 · 离线可用</span>
+        <div class="program-foot-actions">
+          <button id="btn-import-quick" class="btn btn-primary btn-small" type="button" title="选择文件夹导入节目">＋ 导入</button>
+          <button id="btn-fullscreen-side" class="tool-btn tool-btn-small" type="button">全屏显示</button>
+        </div>
+      </footer>
+    </aside>
+
+    <!-- ============================ 悬浮设置窗（默认停靠右下角） ============================ -->
+    <aside id="drawer" class="float-window settings-window" aria-label="设置" aria-hidden="true">
+      <header class="float-head" data-drag-handle>
+        <div class="float-title-wrap">
+          <span class="float-grip" aria-hidden="true"></span>
+          <div>
+            <div class="float-kicker">STAGE SETTINGS</div>
+            <h2 id="drawer-title" class="float-title">设置</h2>
+          </div>
+        </div>
+        <button id="drawer-close" class="icon-btn float-close" type="button" title="关闭设置" aria-label="关闭设置">×</button>
+      </header>
+      <nav id="drawer-tabs" class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button id="btn-import" class="tab-btn" type="button" role="tab" data-panel="import" aria-selected="false">导入</button>
+        <button id="btn-flow" class="tab-btn" type="button" role="tab" data-panel="flow" aria-selected="false">流程设置</button>
+        <button id="btn-settings" class="tab-btn" type="button" role="tab" data-panel="settings" aria-selected="false">播放设置</button>
+        <button id="btn-cache" class="tab-btn" type="button" role="tab" data-panel="cache" aria-selected="false">缓存管理</button>
+        <button id="btn-add-web" class="tab-btn tab-action" type="button">添加网页</button>
+      </nav>
       <div id="drawer-body" class="drawer-body"></div>
     </aside>
 
-    <!-- ============================ 导入进度遮罩 ============================ -->
-    <div id="import-overlay" class="import-overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="import-title">
+    <!-- ============================ 导入进度悬浮窗 ============================ -->
+    <div id="import-overlay" class="import-overlay is-hidden" role="dialog" aria-labelledby="import-title">
       <div class="import-card">
         <div class="drawer-kicker">IMPORTING</div>
         <h2 id="import-title" class="import-title">正在导入到本地缓存</h2>

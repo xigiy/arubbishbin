@@ -7,7 +7,8 @@ export type ProgramType = 'audio' | 'video' | 'html' | 'image' | 'web';
 
 export type WebOpenMode = 'iframe' | 'window';
 
-export type RoleName = 'opening' | 'interlude' | 'ending';
+/** 角色音乐：暖场（开场屏等待）、开场（点击开始后）、过场、结束 */
+export type RoleName = 'warmup' | 'opening' | 'interlude' | 'ending';
 
 /** 浏览器对某个节目格式/编码的支持程度 */
 export type SupportLevel = 'yes' | 'maybe' | 'no';
@@ -44,7 +45,10 @@ export interface Program {
 }
 
 export interface RoleTrackConfig {
+  /** 主曲目（始终等于 programIds[0]，无曲目为 null；保留用于兼容旧版缓存） */
   programId: string | null;
+  /** 全部候选曲目；来自角色文件夹时可能有多个，每次进入该阶段随机选一首 */
+  programIds: string[];
   /** 是否循环（默认 true） */
   loop: boolean;
   /** 0–100 */
@@ -65,6 +69,8 @@ export interface FlowConfig {
   endingBgColor: string;
   endingBgImageId: string | null;
 
+  /** 开场屏等待时优先播放暖场音乐；未配置暖场时由开场音乐顶上 */
+  warmupMusic: RoleTrackConfig;
   openingMusic: RoleTrackConfig;
   interludeMusic: RoleTrackConfig;
   endingMusic: RoleTrackConfig;
@@ -91,7 +97,7 @@ export interface PersistedState {
   audioOnly: boolean;
 }
 
-export type PanelName = 'flow' | 'settings' | 'cache';
+export type PanelName = 'import' | 'flow' | 'settings' | 'cache';
 
 export type PlayerKind = 'idle' | 'audio' | 'video' | 'image' | 'html' | 'web';
 

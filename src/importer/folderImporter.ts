@@ -4,8 +4,10 @@
 import {
   CHUNK_SIZE,
   blobMimeFor,
+  detectRoleFromPath,
   typeFromExt,
 } from '../constants';
+import { parseFileNameSyntax } from '../naming';
 import type { ImportProgress, Program, ProgramType, WebOpenMode } from '../types';
 import { normalizeHttpUrl, yieldToUi } from '../utils';
 import { deleteProgramWithChunks, putChunk, putProgram } from '../storage/repository';
@@ -110,11 +112,72 @@ function parseUrlShortcut(text: string): string | null {
   return null;
 }
 
+interface ScanEntry {
+  item: ScanItem;
+  /** 所在文件夹（含所选根目录，不含文件名），用于同目录内排序 */
+  dirKey: string;
+  /** 原始文件名（含扩展名），用于同目录同序号时稳定排序 */
+  baseName: string;
+  sortNumber: number | null;
+  isMidBreak: boolean;
+  /** 角色音乐文件（音频/视频且命中角色规则），计算「中场」位置时不计入普通节目数量 */
+  isRole: boolean;
+}
+
+function naturalCompare(a: string, b: string): number {
+  try {
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  } catch (err) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+}
+
+/**
+ * 文件夹语法排序：
+ * 1) 先按所在文件夹自然排序；
+ * 2) 同一文件夹内，带数字前缀（1-、2_ 等）的排在前面并按数字升序，其余按文件名自然排序；
+ * 3) 文件名匹配「中场休息」的节目，插入普通节目数量的中点位置。
+ */
+function orderEntries(entries: ScanEntry[]): ScanEntry[] {
+  entries.sort((a, b) => {
+    const d = naturalCompare(a.dirKey, b.dirKey);
+    if (d !== 0) return d;
+    if (a.sortNumber !== null && b.sortNumber !== null) {
+      if (a.sortNumber !== b.sortNumber) return a.sortNumber - b.sortNumber;
+    } else if (a.sortNumber !== null) {
+      return -1;
+    } else if (b.sortNumber !== null) {
+      return 1;
+    }
+    return naturalCompare(a.baseName, b.baseName) || naturalCompare(a.item.relativePath, b.item.relativePath);
+  });
+
+  const nonMid = entries.filter((e) => !e.isMidBreak);
+  const mids = entries.filter((e) => e.isMidBreak);
+  if (!mids.length) return nonMid;
+
+  let normalCount = 0;
+  for (let i = 0; i < nonMid.length; i++) {
+    if (!nonMid[i].isRole) normalCount++;
+  }
+  if (normalCount === 0) return nonMid.concat(mids);
+
+  // 找到第 round(normalCount / 2) 个普通节目之后的位置
+  const target = Math.round(normalCount / 2);
+  let idx = 0;
+  let seen = 0;
+  while (idx < nonMid.length && seen < target) {
+    if (!nonMid[idx].isRole) seen++;
+    idx++;
+  }
+  return nonMid.slice(0, idx).concat(mids, nonMid.slice(idx));
+}
+
 /**
  * 第一遍扫描：只读取文件名、大小与 .url 文本，不读取媒体内容，速度快且不占内存。
  */
 export async function scanFolderFiles(files: File[]): Promise<ScanResult> {
-  const items: ScanItem[] = [];
+  const entries: ScanEntry[] = [];
   let ignored = 0;
   let totalBytes = 0;
 
@@ -130,7 +193,14 @@ export async function scanFolderFiles(files: File[]): Promise<ScanResult> {
     }
     const segs = splitPath(relativePath);
     const baseFileName = segs.length ? segs[segs.length - 1] : file.name;
+    const dirKey = segs.slice(0, -1).join('/');
     const group = computeGroup(relativePath);
+
+    // 文件夹语法：去掉 `1-` 之类的数字前缀得到展示名，同时记录排序序号与是否「中场休息」
+    const baseNoExt = stripExt(baseFileName) || baseFileName;
+    const syntax = parseFileNameSyntax(baseNoExt);
+    const displayName = syntax.displayBase || baseNoExt;
+    const isMidBreak = syntax.isMidBreak;
 
     if (type === 'web') {
       // .url 快捷方式：尝试按「跳转新窗口」添加，避免大量网站禁止 iframe 嵌入
@@ -145,45 +215,53 @@ export async function scanFolderFiles(files: File[]): Promise<ScanResult> {
         ignored++;
         continue;
       }
-      let name = stripExt(baseFileName);
+      let name = displayName;
       if (!name) {
         try { name = new URL(url).hostname; } catch (err) { name = '网页'; }
       }
-      items.push({
-        kind: 'web',
-        name,
-        relativePath,
-        ext,
-        type: 'web',
-        group,
-        url,
-        openMode: 'window',
+      entries.push({
+        item: {
+          kind: 'web',
+          name,
+          relativePath,
+          ext,
+          type: 'web',
+          group,
+          url,
+          openMode: 'window',
+        },
+        dirKey,
+        baseName: baseFileName,
+        sortNumber: syntax.sortNumber,
+        isMidBreak: false,
+        isRole: false,
       });
       continue;
     }
 
-    const name = stripExt(baseFileName) || baseFileName;
+    const name = displayName || baseFileName;
     totalBytes += file.size;
-    items.push({
-      kind: 'file',
-      name,
-      file,
-      relativePath,
-      ext,
-      type: type as Exclude<ProgramType, 'web'>,
-      group,
+    const isRole = (type === 'audio' || type === 'video') && !!detectRoleFromPath(relativePath);
+    entries.push({
+      item: {
+        kind: 'file',
+        name,
+        file,
+        relativePath,
+        ext,
+        type: type as Exclude<ProgramType, 'web'>,
+        group,
+      },
+      dirKey,
+      baseName: baseFileName,
+      sortNumber: syntax.sortNumber,
+      isMidBreak: isMidBreak && !isRole,
+      isRole,
     });
   }
 
-  // 稳定排序：按相对路径排序，使导入顺序与文件夹结构一致
-  items.sort((a, b) => {
-    try {
-      return a.relativePath.localeCompare(b.relativePath, undefined, { numeric: true, sensitivity: 'base' });
-    } catch (err) {
-      return a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0;
-    }
-  });
-
+  const ordered = orderEntries(entries);
+  const items: ScanItem[] = ordered.map((e) => e.item);
   return { items, ignored, totalBytes };
 }
 

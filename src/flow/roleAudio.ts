@@ -11,6 +11,8 @@ export interface RoleAudioCallbacks {
   /** 阻塞状态（自动播放被拦截）或加载状态变化时触发，用于刷新「点击任意处开启声音」提示 */
   onBlockedChange: () => void;
   onError: (message: string) => void;
+  /** 正式角色曲目自然播放结束（未开启循环时触发；试听结束不走此回调） */
+  onRoleEnded?: (role: RoleName) => void;
 }
 
 export interface RolePlayOptions {
@@ -322,8 +324,14 @@ export class RoleAudioPlayer {
   }
 
   private readonly onEnded = (): void => {
-    // 只有试听自然结束才恢复；正式角色非循环播完时停在静音状态，不自动重播
-    if (this.previewing && this.previewLoaded) this.finishPreview();
+    // 试听自然结束：恢复之前的阶段音乐
+    if (this.previewing && this.previewLoaded) {
+      this.finishPreview();
+      return;
+    }
+    // 正式角色未开启循环：播完后停在静音状态，由应用决定是否切换到下一阶段
+    const role = this.currentRole;
+    if (role && this.callbacks.onRoleEnded) this.callbacks.onRoleEnded(role);
   };
 
   // ---------------------------------------------------------------- 内部：音量淡入淡出与清理

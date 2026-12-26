@@ -18,7 +18,7 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
   const cfg = app.getConfig();
 
   body.appendChild(E('div', { class: 'panel-intro' },
-    E('p', { class: 'panel-intro-text', text: '开场、过场与结束音乐从这里统一安排。修改会立即保存到本机缓存，刷新或重开浏览器后仍然保留。' })
+    E('p', { class: 'panel-intro-text', text: '暖场、开场、过场与结束音乐从这里统一安排。修改会立即保存到本机缓存，刷新或重开浏览器后仍然保留。' })
   ));
 
   // ------------------------------------------------------------ 开场屏
@@ -122,11 +122,13 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
   // ------------------------------------------------------------ 角色音乐
   const roleSection = E('section', { class: 'panel-section' },
     E('h3', { class: 'panel-section-title', text: '角色音乐' }),
-    E('p', { class: 'panel-section-desc', text: '开场、过场、结束各一首。可从已导入的音频或视频（取音轨）中选择，并单独设置循环与音量。导入文件夹时也会按命名规则自动填入未配置的角色。' })
+    E('p', { class: 'panel-section-desc', text: '暖场、开场、过场、结束各可配置一到多首。可从已导入的音频或视频（取音轨）中选择，并单独设置循环与音量。导入文件夹时也会按命名规则自动填入未配置的角色；同一角色有多首时，每次进入该阶段随机播放其中一首。' }),
+    E('p', { class: 'panel-section-desc check-row-desc', text: '开场屏优先循环暖场音乐；未配置暖场时循环开场音乐。若同时配置了暖场与开场：点击「开始晚会」先播放开场音乐，再次点击「进入节目」（或开场音乐播完）进入过场。' })
   );
 
   const previewButtons: Partial<Record<RoleName, HTMLButtonElement>> = {};
   const roleSelects: Partial<Record<RoleName, HTMLSelectElement>> = {};
+  const roleHasTrack: Partial<Record<RoleName, boolean>> = {};
 
   const refreshPreviewButtons = (): void => {
     for (let i = 0; i < ROLE_ORDER.length; i++) {
@@ -137,8 +139,7 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
       btn.textContent = active ? '停止试听' : '试听';
       if (active) btn.classList.add('is-active');
       else btn.classList.remove('is-active');
-      const sel = roleSelects[role];
-      btn.disabled = !active && !(sel && sel.value);
+      btn.disabled = !active && !roleHasTrack[role];
     }
   };
 
@@ -146,21 +147,31 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
     const role = ROLE_ORDER[i];
     const key = ROLE_CONFIG_KEY[role];
     const track = cfg[key];
+    const candidateIds = track.programIds.filter((id) => media.some((p) => p.id === id));
+    const candidateNames = candidateIds.map((id) => {
+      const p = media.find((x) => x.id === id);
+      return p ? p.name : id;
+    });
+    const isPool = candidateIds.length > 1;
+    roleHasTrack[role] = candidateIds.length > 0;
 
     const select = E('select', {
       class: 'select-input',
       id: 'flow-role-' + role,
       'aria-label': ROLE_LABEL[role] + '曲目',
     }) as HTMLSelectElement;
+    if (isPool) {
+      select.appendChild(E('option', { value: '__pool__' }, `随机播放（${candidateIds.length} 首）：${candidateNames.join(' / ')}`));
+    }
     select.appendChild(E('option', { value: '' }, media.length ? '— 未选择 —' : '— 暂无音频/视频节目 —'));
     media.forEach((p) => select.appendChild(E('option', { value: p.id }, `${p.name}（${TYPE_LABEL[p.type]} · ${p.group}）`)));
-    select.value = track.programId && media.some((p) => p.id === track.programId) ? track.programId : '';
+    select.value = isPool ? '__pool__' : (track.programId && media.some((p) => p.id === track.programId) ? track.programId : '');
     roleSelects[role] = select;
 
     const previewBtn = E('button', {
       class: 'btn btn-ghost btn-small',
       type: 'button',
-      disabled: !select.value,
+      disabled: !roleHasTrack[role],
       onClick: () => {
         app.togglePreview(role);
         refreshPreviewButtons();
@@ -172,9 +183,9 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
       class: 'btn btn-ghost btn-small',
       type: 'button',
       onClick: () => {
-        if (select.value) {
+        if (roleHasTrack[role]) {
           select.value = '';
-          app.updateRole(role, { programId: null });
+          app.updateRole(role, { programId: null, programIds: [] });
           app.toast(`已清除${ROLE_LABEL[role]}`, 'info');
         }
         refreshPreviewButtons();
@@ -182,6 +193,8 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
     }, '清除') as HTMLButtonElement;
 
     select.addEventListener('change', () => {
+      // 选中「随机播放」池时保持现状（候选列表不变）
+      if (select.value === '__pool__') return;
       app.updateRole(role, { programId: select.value || null });
       refreshPreviewButtons();
     });
@@ -223,9 +236,14 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
         E('div', { class: 'role-card-title', text: ROLE_LABEL[role] }),
         E('div', { class: 'role-card-hint', text: '自动识别：' + ROLE_AUTO_HINT[role] })
       ),
-      E('div', { class: 'role-track-row' }, select, previewBtn, clearBtn),
-      E('div', { class: 'role-options-row' }, loopLabel, volumeRow)
+      E('div', { class: 'role-track-row' }, select, previewBtn, clearBtn)
     );
+    if (isPool) {
+      card.appendChild(
+        E('div', { class: 'role-pool-hint', text: `随机曲目池：${candidateNames.join('、')}（每次进入该阶段随机播放其中一首）` })
+      );
+    }
+    card.appendChild(E('div', { class: 'role-options-row' }, loopLabel, volumeRow));
 
     if (role === 'interlude') {
       const enabledCheckbox = E('input', {
@@ -241,7 +259,15 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
         )
       );
       card.appendChild(
-        E('div', { class: 'role-card-hint', text: '过场状态默认以 30% 音量循环播放；下一个节目开始播放时立即淡出停止，节目结束后自动恢复。' })
+        E('div', { class: 'role-card-hint', text: '过场状态默认以 30% 音量循环播放；下一个节目开始播放时立即淡出停止，节目结束后自动恢复。有多首候选时每次过场随机选一首。' })
+      );
+    } else if (role === 'warmup') {
+      card.appendChild(
+        E('div', { class: 'role-card-hint', text: '开场屏等待时优先循环播放暖场音乐（默认音量 70%）。若同时配置了开场音乐，点击「开始晚会」后暖场淡出并播放开场音乐。' })
+      );
+    } else if (role === 'opening') {
+      card.appendChild(
+        E('div', { class: 'role-card-hint', text: '未配置暖场音乐时，开场屏直接循环播放开场音乐；配置了暖场音乐时，开场音乐在点击「开始晚会」后播放，再次点击「进入节目」或播完（未循环时）进入过场。' })
       );
     }
     roleSection.appendChild(card);

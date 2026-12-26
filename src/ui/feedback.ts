@@ -284,8 +284,8 @@ export function openWebDialog(options: WebDialogOptions = {}): Promise<WebFormRe
     }
   });
 
-  const cancelBtn = E('button', { class: 'btn btn-ghost', type: 'button', onClick: () => finishRef(null) }, '取消');
-  const saveBtn = E('button', { class: 'btn btn-primary', type: 'button', onClick: submit }, options.isEdit ? '保存修改' : '添加网页');
+  const cancelBtn = E('button', { class: 'btn btn-ghost', type: 'button', 'data-role': 'cancel', onClick: () => finishRef(null) }, '取消');
+  const saveBtn = E('button', { class: 'btn btn-primary', type: 'button', 'data-role': 'confirm', onClick: submit }, options.isEdit ? '保存修改' : '添加网页');
   const card = E('div', { class: 'modal-card modal-card-wide', role: 'dialog', 'aria-modal': 'true' },
     E('div', { class: 'drawer-kicker', text: options.isEdit ? 'EDIT LINK' : 'ADD LINK' }),
     E('h2', { class: 'modal-title', text: options.title || (options.isEdit ? '编辑网页节目' : '添加网页节目') }),

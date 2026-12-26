@@ -6,7 +6,8 @@ import type { AppApi } from '../appTypes';
 import { STAGE_LABEL, TYPE_LABEL } from '../constants';
 import type { PlayerSnapshot, Program } from '../types';
 import { formatTime, setText, toggleClass } from '../utils';
-import { byId, E } from './dom';
+import { byId } from './dom';
+import { bindFloatWindow, type FloatWindowHandle } from './floatWindow';
 
 const TOPBAR_HIDE_MS = 3600;
 const CONTROLS_HIDE_MS = 3000;
@@ -14,6 +15,7 @@ const CONTROLS_HIDE_MS = 3000;
 export class StageView {
   // 布局
   private readonly appEl = byId('app');
+  private readonly sidebarEl = byId('sidebar');
   private readonly onboarding = byId('onboarding');
   private readonly interludeScreen = byId('interlude-screen');
   private readonly playerSurface = byId('player-surface');
@@ -22,6 +24,8 @@ export class StageView {
   private readonly endingOverlay = byId('ending-overlay');
   private readonly endShowBtn = byId<HTMLButtonElement>('btn-end-show');
   private readonly showSidebarBtn = byId<HTMLButtonElement>('btn-show-sidebar');
+  private readonly quickPrevBtn = byId<HTMLButtonElement>('btn-quick-prev');
+  private readonly quickNextBtn = byId<HTMLButtonElement>('btn-quick-next');
   private readonly stagePill = byId('stage-pill');
   private readonly stageNote = byId('stage-note');
 
@@ -35,6 +39,9 @@ export class StageView {
   private readonly openingAudioTools = byId('opening-audio-tools');
   private readonly openingMute = byId<HTMLButtonElement>('opening-mute');
   private readonly openingVolume = byId<HTMLInputElement>('opening-volume');
+  private readonly openingVolumeLabel = byId('opening-volume-label');
+  private readonly openingKicker = byId('opening-kicker');
+  private readonly openingStartHint = byId('start-hint');
   private readonly openingHint = byId('opening-audio-hint');
   private readonly openingContent = byId('opening-content');
   private readonly endingTitle = byId('ending-title');
@@ -95,9 +102,9 @@ export class StageView {
   private readonly topbarPath = byId('topbar-path');
 
   private readonly btnFullscreenSide = byId<HTMLButtonElement>('btn-fullscreen-side');
-  private readonly openingToolFullscreen = byId<HTMLButtonElement>('opening-tool-fullscreen');
-  private readonly endingToolFullscreen = byId<HTMLButtonElement>('ending-tool-fullscreen');
 
+  private readonly programFloat: FloatWindowHandle;
+  private lastProgramClosed: boolean | null = null;
   private openingFrameUrl: string | null = null;
   private lastTopbarKey = '';
   private topbarTimer: number | null = null;
@@ -105,6 +112,9 @@ export class StageView {
   private controlsPoke = false;
 
   constructor(private readonly app: AppApi) {
+    // 节目单悬浮窗：默认停靠左下角，支持按住标题栏拖动并记忆位置
+    const programHandle = this.sidebarEl.querySelector('[data-drag-handle]') as HTMLElement | null;
+    this.programFloat = bindFloatWindow(this.sidebarEl, programHandle || this.sidebarEl, 'stage-player.float.program');
     this.bindControls();
     this.bindStagePointers();
     this.updateFullscreenLabels();
@@ -115,6 +125,9 @@ export class StageView {
   private bindControls(): void {
     this.btnStartShow.addEventListener('click', () => this.app.startShow());
     this.endShowBtn.addEventListener('click', () => { void this.app.requestEndShow(); });
+    // 左下 / 右下角快速换节目按钮
+    this.quickPrevBtn.addEventListener('click', () => this.app.prevProgram());
+    this.quickNextBtn.addEventListener('click', () => this.app.nextProgram());
     this.btnEndingReturn.addEventListener('click', () => this.app.returnFromEnding());
     this.btnEndingClose.addEventListener('click', () => this.app.closeEnding());
     this.btnReopenEnding.addEventListener('click', () => this.app.reopenEnding());
@@ -149,7 +162,9 @@ export class StageView {
     });
     this.openingVolume.addEventListener('input', () => {
       const v = Number(this.openingVolume.value);
-      this.app.updateRole('opening', { volume: v });
+      // 开场屏当前实际播放的角色可能是暖场音乐或开场音乐，音量改到对应角色上
+      const audioUi = this.app.getOpeningAudioUi();
+      this.app.updateRole(audioUi.role, { volume: v });
     });
   }
 
@@ -181,15 +196,20 @@ export class StageView {
     const interludeVisible = hasPrograms && stage === 'INTERLUDE';
     const playerVisible = hasPrograms && stage === 'PLAYING';
 
-    // 侧栏收起状态
-    toggleClass(this.appEl, 'sidebar-hidden', this.app.isSidebarHidden());
+    // 节目单悬浮窗收起 / 展开（sidebar-hidden 类用于隐藏悬浮窗）
+    const programClosed = this.app.isSidebarHidden();
+    toggleClass(this.appEl, 'sidebar-hidden', programClosed);
+    toggleClass(this.showSidebarBtn, 'is-active', !programClosed);
+    this.showSidebarBtn.setAttribute('aria-expanded', programClosed ? 'false' : 'true');
+    // 从隐藏变为显示时，恢复上次拖动后记住的位置（没有记录则保持左下角默认停靠）
+    if (!programClosed && this.lastProgramClosed !== false) this.programFloat.applyStored();
+    this.lastProgramClosed = programClosed;
 
     // 主区域各层
     this.setOnboardingVisible(!hasPrograms);
     this.setHidden(this.interludeScreen, !interludeVisible);
     this.setHidden(this.playerSurface, !playerVisible);
     this.setHidden(this.blackScreen, !blackVisible);
-    this.setHidden(this.showSidebarBtn, !(hasPrograms && this.app.isSidebarHidden() && !openingVisible && !endingVisible));
 
     // 阶段药丸
     this.renderStagePill(stage, hasPrograms, endingClosed);
@@ -210,6 +230,11 @@ export class StageView {
 
     // 顶部当前节目悬浮条
     this.renderTopbar(stage, current);
+
+    // 角落换节目按钮：仅在演出中且有相邻节目时可用
+    const canNav = stage === 'PLAYING' && !!current;
+    this.quickPrevBtn.disabled = !(canNav && snap.hasPrev);
+    this.quickNextBtn.disabled = !(canNav && snap.hasNext);
 
     this.updateFullscreenLabels();
   }
@@ -278,7 +303,7 @@ export class StageView {
       this.openingFrame.src = 'about:blank';
     }
 
-    // 开场音乐提示与音量小控件
+    // 开场 / 暖场提示、按钮文案与音量小控件
     const audioUi = this.app.getOpeningAudioUi();
     toggleClass(this.openingOverlay, 'no-audio', !audioUi.hasTrack);
     this.setHidden(this.openingHint, !(visible && audioUi.hint));
@@ -286,6 +311,21 @@ export class StageView {
     this.openingMute.title = audioUi.muted ? '取消静音' : '静音';
     const volText = String(Math.round(audioUi.volume));
     if (this.openingVolume.value !== volText) this.openingVolume.value = volText;
+    setText(this.openingVolumeLabel, audioUi.roleLabel + '音量');
+    this.openingVolume.setAttribute('aria-label', audioUi.roleLabel + '音量');
+    if (audioUi.openingMusicActive) {
+      setText(this.btnStartShow, '进入节目');
+      setText(this.openingKicker, '开 场 音 乐');
+      setText(this.openingStartHint, '开场音乐播放中 · 再次点击或按 Enter / 空格进入过场');
+    } else if (audioUi.warmupActive) {
+      setText(this.btnStartShow, '开始晚会');
+      setText(this.openingKicker, '暖 场');
+      setText(this.openingStartHint, '按 Enter / 空格，或点击按钮开始晚会');
+    } else {
+      setText(this.btnStartShow, '开始晚会');
+      setText(this.openingKicker, '开 场');
+      setText(this.openingStartHint, '按 Enter / 空格，或点击按钮开始');
+    }
     this.openingAudioTools.setAttribute('aria-hidden', audioUi.hasTrack ? 'false' : 'true');
   }
 
@@ -402,7 +442,7 @@ export class StageView {
       this.videoSeek.value = '0';
     }
 
-    const playGlyph = playing ? '⏸' : '▶';
+    const playGlyph = playing ? '❚❚' : '▶︎';
     setText(this.audioPlay, playGlyph);
     setText(this.videoPlay, playGlyph);
     const playTitle = playing ? '暂停' : '播放';
@@ -511,8 +551,6 @@ export class StageView {
   updateFullscreenLabels(): void {
     const fs = this.isFullscreen();
     setText(this.btnFullscreenSide, fs ? '退出全屏' : '全屏显示');
-    setText(this.openingToolFullscreen, fs ? '退出全屏' : '全屏');
-    setText(this.endingToolFullscreen, fs ? '退出全屏' : '全屏');
     setText(this.videoFullscreen, fs ? '退出全屏' : '全屏');
   }
 }
