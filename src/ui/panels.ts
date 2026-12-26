@@ -1,11 +1,15 @@
-// 单个可拖动表单式悬浮窗：节目单、导入、流程设置、播放设置与缓存管理都在同一个窗口里，
-// 从上到下按表单分区排列，顶部目录只负责滚动定位（不是多窗口，也不是标签页切换）。
-// 窗口默认停靠右下角，可按住标题栏拖动并记忆位置。
+// 舞台悬浮窗：一个可拖动的悬浮窗支持三种模式：
+//   collapsed 收起（贴边把手）：只露出一条贴边小手柄，点击展开到上次模式；
+//   mini      简化（迷你控制条）：只保留上一个 / 播放暂停 / 下一个等按钮，以及「详细」「收起」；
+//   full      详细（表单控制台）：实时运行概览 + 节目单 / 导入 / 流程设置 / 播放设置 / 缓存管理。
+// 简化与详细共用同一个窗口元素，各自记住拖动位置；贴边把手单独记住贴在哪一侧与高度。
 
 import type { AppApi } from '../appTypes';
-import type { PanelSection, RoleName } from '../types';
-import { clearNode, E } from './dom';
-import { bindFloatWindow, type FloatWindowHandle } from './floatWindow';
+import { ROLE_CONFIG_KEY, ROLE_LABEL, STAGE_LABEL, TYPE_LABEL } from '../constants';
+import type { PanelMode, PanelSection, Program, RoleName, Stage } from '../types';
+import { formatBytes, formatTime, setText } from '../utils';
+import { byId, clearNode, E } from './dom';
+import { bindEdgeHandle, bindFloatWindow, type EdgeHandle, type FloatWindowHandle } from './floatWindow';
 import { renderImportPanel } from './importPanel';
 import { renderFlowPanel } from './flowPanel';
 import { renderCachePanel } from './cachePanel';
@@ -36,15 +40,59 @@ const FORM_TITLES: Record<PanelSection, string> = {
   cache: '缓存管理',
 };
 
-const FLOAT_STORAGE_KEY = 'stage-player.float.panel';
+const MODE_STORAGE_KEY = 'stage-player.panel.mode';
+const LAST_STORAGE_KEY = 'stage-player.panel.last';
+const MINI_FLOAT_KEY = 'stage-player.float.mini';
+const FULL_FLOAT_KEY = 'stage-player.float.full';
+const PEEK_STORAGE_KEY = 'stage-player.float.peek';
+
+interface MiniRefs {
+  prev: HTMLButtonElement;
+  play: HTMLButtonElement;
+  next: HTMLButtonElement;
+  openFull: HTMLButtonElement;
+  collapse: HTMLButtonElement;
+  badge: HTMLElement;
+  title: HTMLElement;
+  sub: HTMLElement;
+}
+
+interface StatusRefs {
+  stage: HTMLElement;
+  state: HTMLElement;
+  progressText: HTMLElement;
+  volume: HTMLElement;
+  progressFill: HTMLElement;
+  current: HTMLElement;
+  currentPath: HTMLElement;
+  nextNote: HTMLElement;
+  role: HTMLElement;
+  prev: HTMLButtonElement;
+  play: HTMLButtonElement;
+  nextBtn: HTMLButtonElement;
+  stop: HTMLButtonElement;
+  mute: HTMLButtonElement;
+  counts: HTMLElement;
+}
 
 export class PanelManager {
-  private opened = false;
+  /** 当前模式 */
+  private mode: PanelMode;
+  /** 收起后点击贴边把手要展开到的模式 */
+  private lastExpanded: 'mini' | 'full';
   private mounted = false;
   /** 当前高亮 / 最近停留的表单分区（由滚动位置与目录点击共同维护） */
   private active: PanelSection = 'programs';
   private controllers: PanelController[] = [];
-  private readonly float: FloatWindowHandle;
+  private readonly float: { mini: FloatWindowHandle; full: FloatWindowHandle };
+  private readonly peekHandle: EdgeHandle;
+  private readonly mini: MiniRefs;
+  private readonly status: StatusRefs;
+  private readonly peekEl: HTMLElement;
+  private readonly fullDrag: HTMLElement;
+  private readonly miniDrag: HTMLElement;
+  private lastProgressWidth = -1;
+  private lastMiniKey = '';
 
   constructor(
     private readonly app: AppApi,
@@ -54,9 +102,69 @@ export class PanelManager {
     private readonly sectionsEl: HTMLElement,
     private readonly navEl: HTMLElement
   ) {
-    this.closeBtn.addEventListener('click', () => this.close());
-    const handle = win.querySelector('[data-drag-handle]') as HTMLElement | null;
-    this.float = bindFloatWindow(win, handle || win, FLOAT_STORAGE_KEY);
+    this.mode = this.readStoredMode();
+    this.lastExpanded = this.readStoredLast(this.mode);
+    this.peekEl = byId('panel-peek');
+    this.fullDrag = (win.querySelector('[data-full-drag]') as HTMLElement | null) || win;
+    this.miniDrag = (win.querySelector('[data-mini-drag]') as HTMLElement | null) || win;
+
+    this.mini = {
+      prev: byId<HTMLButtonElement>('mini-prev'),
+      play: byId<HTMLButtonElement>('mini-play'),
+      next: byId<HTMLButtonElement>('mini-next'),
+      openFull: byId<HTMLButtonElement>('mini-open-full'),
+      collapse: byId<HTMLButtonElement>('mini-collapse'),
+      badge: byId('mini-stage-badge'),
+      title: byId('mini-title'),
+      sub: byId('mini-sub'),
+    };
+    this.status = {
+      stage: byId('status-stage'),
+      state: byId('status-state'),
+      progressText: byId('status-progress-text'),
+      volume: byId('status-volume'),
+      progressFill: byId('status-progress-fill'),
+      current: byId('status-current'),
+      currentPath: byId('status-current-path'),
+      nextNote: byId('status-next-note'),
+      role: byId('status-role'),
+      prev: byId<HTMLButtonElement>('status-prev'),
+      play: byId<HTMLButtonElement>('status-play'),
+      nextBtn: byId<HTMLButtonElement>('status-next-btn'),
+      stop: byId<HTMLButtonElement>('status-stop'),
+      mute: byId<HTMLButtonElement>('status-mute'),
+      counts: byId('status-counts'),
+    };
+
+    // 简化与详细共用窗口元素，但分别记忆位置（切换模式时窗口尺寸不同）
+    this.float = {
+      mini: bindFloatWindow(win, this.miniDrag, MINI_FLOAT_KEY),
+      full: bindFloatWindow(win, this.fullDrag, FULL_FLOAT_KEY),
+    };
+    this.peekHandle = bindEdgeHandle(this.peekEl, {
+      storageKey: PEEK_STORAGE_KEY,
+      defaultSide: 'right',
+      onActivate: () => this.expandFromPeek(),
+    });
+
+    // 模式切换
+    this.closeBtn.addEventListener('click', () => this.collapse());
+    byId('panel-to-mini').addEventListener('click', () => this.showMini());
+    this.mini.openFull.addEventListener('click', () => this.open());
+    this.mini.collapse.addEventListener('click', () => this.collapse());
+
+    // 简化控制条：上一个 / 播放暂停 / 下一个
+    this.mini.prev.addEventListener('click', () => this.app.prevProgram());
+    this.mini.play.addEventListener('click', () => this.handlePlayAction());
+    this.mini.next.addEventListener('click', () => this.app.nextProgram());
+
+    // 详细模式实时概览里的快捷控制
+    this.status.prev.addEventListener('click', () => this.app.prevProgram());
+    this.status.play.addEventListener('click', () => this.handlePlayAction());
+    this.status.nextBtn.addEventListener('click', () => this.app.nextProgram());
+    this.status.stop.addEventListener('click', () => this.app.stopCurrent());
+    this.status.mute.addEventListener('click', () => this.app.toggleMute());
+
     // 表单顶部的目录：点击后滚动到对应分区（所有分区始终同时存在于同一个表单里）
     this.navEl.addEventListener('click', (ev) => {
       const target = ev.target instanceof Element ? ev.target.closest('[data-jump]') : null;
@@ -66,71 +174,85 @@ export class PanelManager {
     });
     // 滚动时同步目录高亮
     this.body.addEventListener('scroll', () => this.syncActiveFromScroll(), { passive: true });
+
+    this.applyModeDom();
+    this.updateChrome();
   }
 
+  // ---------------------------------------------------------------- 模式与对外接口
+
+  getMode(): PanelMode {
+    return this.mode;
+  }
+
+  /** 是否处于详细模式（键盘 Esc 拦截等旧语义仍以「详细窗口打开」为准） */
   isOpen(): boolean {
-    return this.opened;
+    return this.mode === 'full';
   }
 
   getActiveSection(): PanelSection {
     return this.active;
   }
 
-  /** 打开窗口并定位到指定分区（已打开时只滚动，不重建内容） */
+  /** 初次加载时恢复上次模式（完整模式会挂载动态表单分区）；在 App 初始化完成后调用 */
+  restoreMode(): void {
+    this.applyModeDom();
+    if (this.mode === 'full') {
+      this.mountSections();
+      this.float.full.applyStored();
+      this.scrollToSection(this.active);
+    } else if (this.mode === 'mini') {
+      this.float.mini.applyStored();
+    } else {
+      this.peekHandle.applyStored();
+    }
+    this.updateChrome();
+  }
+
+  /** 切换到详细模式并定位到指定分区（已打开时只滚动，不重建内容） */
   open(section?: PanelSection): void {
     const target = section || this.active || 'programs';
-    if (!this.opened) {
-      this.mountSections();
-      this.win.classList.add('is-open');
-      this.win.setAttribute('aria-hidden', 'false');
-      this.opened = true;
-      // 窗口从隐藏变为可见后才能测量尺寸，因此先显示再恢复记住的位置
-      this.float.applyStored();
-    }
-    this.setActive(target);
-    this.scrollToSection(target);
+    this.setMode('full', { section: target });
   }
 
-  /**
-   * 用户点击角落入口时调用：
-   * 未打开则打开并定位到对应分区；已打开且正停留在该分区则收起；停在其他分区则滚动过去。
-   */
-  toggle(section: PanelSection): void {
-    if (!this.opened) {
-      this.open(section);
-      return;
-    }
-    if (this.active === section) {
-      this.close();
-      return;
-    }
-    this.setActive(section);
-    this.scrollToSection(section);
+  /** 切换到简化控制条；notify=false 用于程序性切换（如开始播放节目） */
+  showMini(opts: { notify?: boolean } = {}): void {
+    this.setMode('mini', opts);
   }
 
-  /** 用户主动关闭（标题栏 ×、Esc、再次点击入口）：停止试听并让当前阶段音乐恢复 */
+  /** 收起为贴边把手 */
+  collapse(opts: { notify?: boolean } = {}): void {
+    this.setMode('collapsed', opts);
+  }
+
+  /** 兼容旧入口：关闭详细窗口（回到简化控制条） */
   close(): void {
-    if (!this.opened) return;
-    this.dismiss();
-    this.app.onPanelClosed();
+    this.showMini();
   }
 
-  /** 程序性收起（切换节目、进入结束屏等）：不触发试听清理，由调用方自行处理播放状态 */
+  /** 程序性收起：详细模式折叠为简化条，其他模式保持不变 */
   dismiss(): void {
-    this.destroyControllers();
-    clearNode(this.sectionsEl);
-    this.mounted = false;
-    this.opened = false;
-    this.win.classList.remove('is-open');
-    this.win.setAttribute('aria-hidden', 'true');
+    if (this.mode === 'full') this.setMode('mini', { notify: false });
+    else this.updateChrome();
+  }
+
+  /** 节目单入口语义：详细模式且停在该分区时折叠为简化条；否则展开并定位 */
+  toggle(section: PanelSection): void {
+    if (this.mode === 'full' && this.active === section) {
+      this.showMini();
+      return;
+    }
+    this.open(section);
   }
 
   /** 节目列表或配置变化后，重新渲染窗口内的动态表单分区并保留滚动位置 */
   refreshIfOpen(): void {
-    if (!this.opened || !this.mounted) return;
-    const scroll = this.body.scrollTop;
-    this.mountSections();
-    this.body.scrollTop = scroll;
+    if (this.mode === 'full' && this.mounted) {
+      const scroll = this.body.scrollTop;
+      this.mountSections();
+      this.body.scrollTop = scroll;
+    }
+    this.updateChrome();
   }
 
   setPreviewRole(role: RoleName | null): void {
@@ -138,9 +260,369 @@ export class PanelManager {
       const ctrl = this.controllers[i];
       if (ctrl.setPreviewRole) ctrl.setPreviewRole(role);
     }
+    this.updateChrome();
+  }
+
+  /** 刷新简化控制条、详细概览与贴边把手的状态显示（cheap：只在文本变化时写 DOM） */
+  updateChrome(): void {
+    const app = this.app;
+    const stage = app.getStage();
+    const hasPrograms = app.getPrograms().length > 0;
+    const config = app.getConfig();
+    const snap = app.getSnapshot();
+    const current = app.getCurrentProgram();
+    const endingClosed = app.isEndingClosed();
+
+    const stagePrograms = app.getStagePrograms();
+    const ordered = app.getOrderedPrograms();
+    const roleCount = Math.max(0, ordered.length - stagePrograms.length);
+    let cacheBytes = 0;
+    for (let i = 0; i < ordered.length; i++) cacheBytes += ordered[i].size || 0;
+    const groupSet: Record<string, true> = {};
+    let groupCount = 0;
+    for (let i = 0; i < stagePrograms.length; i++) {
+      const g = stagePrograms[i].group;
+      if (!groupSet[g]) {
+        groupSet[g] = true;
+        groupCount++;
+      }
+    }
+
+    const mediaActive = stage === 'PLAYING' && (snap.kind === 'audio' || snap.kind === 'video');
+    const mediaReady = mediaActive && !snap.loading && !snap.error;
+    const duration = mediaReady && isFinite(snap.duration) && snap.duration > 0 ? snap.duration : 0;
+    const curTime = mediaReady ? snap.currentTime : 0;
+    const isPlaying = mediaReady && !snap.paused && !snap.ended;
+
+    let stateText = '等待导入';
+    let miniTitle = '舞台播放器';
+    let miniSub = '未导入节目';
+    let currentTitle = '暂无节目';
+    let currentPath = '先导入文件夹或添加网页节目';
+    let progressText = '--:-- / --:--';
+    let progressPct = 0;
+    let volumeText = '音量 —';
+    let nextNote = '上一个 / 下一个：—';
+    let playGlyph = '▶︎';
+    let playLabel = stage === 'INTERLUDE' ? '等待点播' : stage === 'ENDING' ? '已结束' : '播放';
+    let playAction: 'import' | 'start' | 'toggle' | null = null;
+    let canPrev = false;
+    let canNext = false;
+    let canStop = false;
+    let canMute = false;
+    let muteText = '静音';
+
+    if (!hasPrograms) {
+      stateText = '等待导入';
+      miniSub = '未导入节目，点击「详细」导入';
+      playAction = 'import';
+      playLabel = '导入文件夹';
+      playGlyph = '＋';
+    } else if (stage === 'OPENING') {
+      const audioUi = app.getOpeningAudioUi();
+      if (audioUi.hint) stateText = '点击任意处开启声音';
+      else if (audioUi.openingMusicActive) stateText = '开场音乐播放中';
+      else if (audioUi.warmupActive && audioUi.hasTrack) stateText = '暖场音乐播放中';
+      else stateText = '等待开始';
+      miniTitle = config.openingTitle || '开场屏';
+      miniSub = `开场屏 · ${stateText}`;
+      currentTitle = `${config.openingTitle || '开场屏'}（开场屏）`;
+      currentPath = '开场屏 · 等待开始；可在「流程设置」调整标题、背景、自定义 HTML 与角色音乐';
+      if (audioUi.hasTrack) {
+        volumeText = `${ROLE_LABEL[audioUi.role].replace('音乐', '')}音量 ${audioUi.volume}%${audioUi.muted ? '（已静音）' : ''}`;
+      }
+      playAction = 'start';
+      playLabel = audioUi.openingMusicActive ? '进入节目' : '开始晚会';
+      nextNote = stagePrograms.length
+        ? `节目单：${stagePrograms.length} 个普通节目 · 第一首「${stagePrograms[0].name}」`
+        : '节目单：暂无普通节目';
+    } else if (stage === 'PLAYING') {
+      canStop = true;
+      canPrev = snap.hasPrev;
+      canNext = snap.hasNext;
+      const name = current ? current.name : '—';
+      const typeLabel = current ? TYPE_LABEL[current.type] : '';
+      if (!current) {
+        stateText = '等待节目';
+        miniTitle = '演出中';
+        miniSub = '未选择节目';
+        currentTitle = '—';
+        currentPath = '';
+      } else {
+        if (snap.loading) stateText = '加载中…';
+        else if (snap.error) stateText = '播放失败';
+        else if (snap.blocked) stateText = '等待点击继续';
+        else if (!mediaActive) stateText = current.type === 'image' ? '图片展示中' : current.type === 'html' ? 'HTML 展示中' : '网页展示中';
+        else if (snap.ended) stateText = '已播完';
+        else if (snap.paused) stateText = '已暂停';
+        else stateText = '正在播放';
+
+        miniTitle = name;
+        miniSub = snap.loading
+          ? `${typeLabel} · 加载中…`
+          : snap.error
+            ? `${typeLabel} · 播放失败`
+            : (mediaReady && duration > 0
+              ? `${typeLabel} · ${formatTime(curTime)} / ${formatTime(duration)}`
+              : `${typeLabel} · ${stateText}`);
+        currentTitle = `${name}（${typeLabel}${current.size > 0 ? ' · ' + formatBytes(current.size) : ''}）`;
+        currentPath = current.type === 'web' ? (current.url || current.relativePath || '—') : (current.relativePath || '—');
+        if (mediaReady) {
+          progressText = `${formatTime(curTime)} / ${duration > 0 ? formatTime(duration) : '--:--'}`;
+          progressPct = duration > 0 ? Math.min(100, Math.max(0, (curTime / duration) * 100)) : 0;
+          playAction = 'toggle';
+          playGlyph = isPlaying ? '❚❚' : '▶︎';
+          playLabel = isPlaying ? '暂停' : '播放';
+          canMute = true;
+          muteText = snap.muted ? '取消静音' : '静音';
+          volumeText = snap.muted ? '音量 已静音' : `音量 ${Math.round(snap.volume * 100)}%`;
+        } else {
+          playGlyph = '▶︎';
+          playLabel = '播放';
+          volumeText = '音量 —';
+        }
+      }
+
+      // 前 / 后相邻节目（跳过「跳转新窗口」网页，与上一曲 / 下一曲逻辑一致）
+      let prevP: Program | null = null;
+      let nextP: Program | null = null;
+      let positionText = '';
+      if (current) {
+        const list = stagePrograms.filter((p) => !(p.type === 'web' && p.openMode === 'window'));
+        const idx = list.findIndex((p) => p.id === current.id);
+        if (idx !== -1) {
+          prevP = idx > 0 ? list[idx - 1] : null;
+          nextP = idx < list.length - 1 ? list[idx + 1] : null;
+          positionText = `第 ${idx + 1} / ${list.length} 个`;
+        }
+      }
+      nextNote = `上一个：${prevP ? prevP.name : '—'} · 下一个：${nextP ? nextP.name : '—'}${positionText ? ' · ' + positionText : ''}`;
+    } else if (stage === 'INTERLUDE') {
+      stateText = app.getActiveRole() === 'interlude' ? '过场音乐播放中' : '等待点播节目';
+      miniTitle = '过场';
+      miniSub = `${config.openingTitle || '晚会'} · 等待点播节目`;
+      currentTitle = '过场画面';
+      currentPath = '过场画面正在显示 · 在节目单中点击节目开始播放';
+      nextNote = `节目单：${stagePrograms.length} 个普通节目待点播`;
+    } else {
+      // ENDING
+      stateText = endingClosed ? '晚会已关闭' : '结束屏';
+      miniTitle = config.endingTitle || '结束屏';
+      miniSub = endingClosed ? '晚会已关闭 · 黑屏' : '结束屏';
+      currentTitle = config.endingTitle || '结束屏';
+      currentPath = endingClosed ? '已关闭晚会（黑屏），可点击「显示结束屏」重新打开' : '结束屏 · 播放结束音乐';
+      nextNote = `全部 ${stagePrograms.length} 个节目已播完`;
+    }
+
+    // 当前正在播放的角色音乐（试听优先）
+    const activeRole: RoleName | null = app.getActiveRole();
+    let roleText = '角色音乐：未播放';
+    if (activeRole) {
+      const previewing = app.getPreviewRole() === activeRole;
+      const track = app.getRoleProgram(activeRole);
+      roleText = `${previewing ? '试听中' : '角色音乐'}：${ROLE_LABEL[activeRole]}${track ? '《' + track.name + '》' : ''}`;
+      if (volumeText === '音量 —') {
+        const v = config[ROLE_CONFIG_KEY[activeRole]].volume;
+        volumeText = `${ROLE_LABEL[activeRole].replace('音乐', '')}音量 ${v}%`;
+      }
+    }
+
+    const countsText = `普通节目 ${stagePrograms.length} 个 · 分组 ${groupCount} 个 · 角色音乐 ${roleCount} 首 · 缓存 ${formatBytes(cacheBytes)}`;
+
+    // ---- 应用：简化控制条
+    this.applyStagePill(this.mini.badge, hasPrograms, stage);
+    setText(this.mini.title, miniTitle);
+    setText(this.mini.sub, miniSub);
+    this.mini.prev.disabled = !canPrev;
+    this.mini.next.disabled = !canNext;
+    this.mini.play.disabled = !playAction;
+    setText(this.mini.play, playGlyph);
+    const playHint = playAction === 'import'
+      ? '导入文件夹'
+      : playAction === 'start'
+        ? `${playLabel}（空格）`
+        : playAction === 'toggle'
+          ? (isPlaying ? '暂停（空格）' : '播放（空格）')
+          : '当前阶段无播放控制';
+    this.mini.play.title = playHint;
+    this.mini.play.setAttribute('aria-label', playHint);
+
+    // ---- 应用：详细概览
+    this.applyStagePill(this.status.stage, hasPrograms, stage);
+    setText(this.status.state, stateText);
+    setText(this.status.progressText, progressText);
+    setText(this.status.volume, volumeText);
+    setText(this.status.current, currentTitle);
+    setText(this.status.currentPath, currentPath);
+    setText(this.status.nextNote, nextNote);
+    setText(this.status.role, roleText);
+    setText(this.status.counts, countsText);
+    const pct = Math.round(progressPct * 10) / 10;
+    if (pct !== this.lastProgressWidth) {
+      this.lastProgressWidth = pct;
+      this.status.progressFill.style.width = pct + '%';
+    }
+    this.status.prev.disabled = !canPrev;
+    this.status.nextBtn.disabled = !canNext;
+    this.status.stop.disabled = !canStop;
+    this.status.mute.disabled = !canMute;
+    setText(this.status.mute, muteText);
+    this.status.play.disabled = !playAction;
+    setText(this.status.play, `${playGlyph} ${playLabel}`);
+    this.status.play.title = playHint;
+    this.status.play.setAttribute('aria-label', playHint);
+
+    // ---- 应用：贴边把手阶段圆点
+    this.peekEl.dataset.stage = hasPrograms ? stage : 'EMPTY';
+    this.peekEl.setAttribute('aria-label', `展开舞台控制台（${hasPrograms ? STAGE_LABEL[stage] : '待导入'}）`);
+
+    // 简化条默认停靠右下；开场屏底部有音量工具条、视频播放时底部有视频控制条，需要抬高默认位置避免遮挡
+    const lift = stage === 'PLAYING' && snap.kind === 'video' && !snap.loading && !snap.error
+      ? 'video'
+      : (stage === 'OPENING' && hasPrograms ? 'opening' : '');
+    if ((this.win.dataset.lift || '') !== lift) this.win.dataset.lift = lift;
+
+    // 简化条是自适应宽度：内容变化导致变宽时，若之前被拖到靠近右边缘，需要重新拉回视口内
+    const miniKey = this.mode + '|' + (this.mini.badge.textContent || '') + '|' + miniTitle + '|' + miniSub + '|' + playGlyph;
+    if (miniKey !== this.lastMiniKey) {
+      this.lastMiniKey = miniKey;
+      if (this.mode === 'mini') this.float.mini.clamp();
+    }
   }
 
   // ---------------------------------------------------------------- 内部
+
+  private handlePlayAction(): void {
+    const app = this.app;
+    if (!app.hasPrograms()) {
+      app.triggerImport();
+      return;
+    }
+    const stage = app.getStage();
+    if (stage === 'OPENING') {
+      app.startShow();
+      return;
+    }
+    if (stage === 'PLAYING') app.togglePlay();
+  }
+
+  private applyStagePill(el: HTMLElement, hasPrograms: boolean, stage: Stage): void {
+    el.classList.remove('stage-empty', 'stage-opening', 'stage-playing', 'stage-interlude', 'stage-ending');
+    if (!hasPrograms) {
+      setText(el, '待导入');
+      el.classList.add('stage-empty');
+      return;
+    }
+    setText(el, STAGE_LABEL[stage]);
+    el.classList.add('stage-' + stage.toLowerCase());
+  }
+
+  private expandFromPeek(): void {
+    if (this.mode !== 'collapsed') return;
+    if (this.lastExpanded === 'full') this.setMode('full', { section: this.active });
+    else this.setMode('mini');
+  }
+
+  private setMode(mode: PanelMode, opts: { section?: PanelSection; notify?: boolean } = {}): void {
+    const prev = this.mode;
+    const notify = opts.notify !== false;
+
+    if (prev === mode) {
+      if (mode === 'full') {
+        if (!this.mounted) {
+          this.mountSections();
+          if (notify) this.app.onPanelOpened();
+        }
+        const target = opts.section || this.active;
+        this.setActive(target);
+        this.scrollToSection(target);
+        this.float.full.applyStored();
+        this.updateChrome();
+      }
+      return;
+    }
+
+    // 离开详细模式：先通知应用停止试听 / 恢复阶段音乐，再销毁动态表单分区
+    if (prev === 'full') {
+      if (notify) this.app.onPanelClosed();
+      this.destroyControllers();
+      clearNode(this.sectionsEl);
+      this.mounted = false;
+    }
+
+    if (mode === 'mini' || mode === 'full') {
+      this.lastExpanded = mode;
+      this.saveLast(mode);
+    }
+    this.mode = mode;
+    this.saveMode(mode);
+    this.applyModeDom();
+
+    if (mode === 'full') {
+      this.mountSections();
+      const target = opts.section || this.active;
+      this.setActive(target);
+      // 内容挂载后窗口尺寸才稳定，此时再恢复 / 限制位置
+      this.float.full.applyStored();
+      this.scrollToSection(target);
+      this.updateChrome();
+      if (notify) this.app.onPanelOpened();
+    } else if (mode === 'mini') {
+      this.float.mini.applyStored();
+      this.updateChrome();
+    } else {
+      this.peekHandle.applyStored();
+      this.updateChrome();
+    }
+  }
+
+  private applyModeDom(): void {
+    this.win.dataset.mode = this.mode;
+    const visible = this.mode === 'mini' || this.mode === 'full';
+    this.win.classList.toggle('is-open', visible);
+    this.win.setAttribute('aria-hidden', visible ? 'false' : 'true');
+    const peekVisible = this.mode === 'collapsed';
+    this.peekEl.classList.toggle('is-hidden', !peekVisible);
+    this.peekEl.setAttribute('aria-hidden', peekVisible ? 'false' : 'true');
+  }
+
+  private readStoredMode(): PanelMode {
+    try {
+      const raw = window.localStorage.getItem(MODE_STORAGE_KEY);
+      if (raw === 'collapsed' || raw === 'mini' || raw === 'full') return raw;
+    } catch (err) {
+      /* ignore */
+    }
+    return 'mini';
+  }
+
+  private readStoredLast(mode: PanelMode): 'mini' | 'full' {
+    if (mode === 'full') return 'full';
+    if (mode === 'mini') return 'mini';
+    try {
+      const raw = window.localStorage.getItem(LAST_STORAGE_KEY);
+      if (raw === 'full' || raw === 'mini') return raw;
+    } catch (err) {
+      /* ignore */
+    }
+    return 'mini';
+  }
+
+  private saveMode(mode: PanelMode): void {
+    try {
+      window.localStorage.setItem(MODE_STORAGE_KEY, mode);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  private saveLast(mode: 'mini' | 'full'): void {
+    try {
+      window.localStorage.setItem(LAST_STORAGE_KEY, mode);
+    } catch (err) {
+      /* ignore */
+    }
+  }
 
   private destroyControllers(): void {
     const list = this.controllers;
@@ -228,7 +710,7 @@ export class PanelManager {
   }
 
   private syncActiveFromScroll(): void {
-    if (!this.opened) return;
+    if (this.mode !== 'full') return;
     const bodyTop = this.body.scrollTop + 28;
     let current: PanelSection = 'programs';
     for (let i = 0; i < FORM_SECTIONS.length; i++) {

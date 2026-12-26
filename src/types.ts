@@ -100,6 +100,9 @@ export interface PersistedState {
 /** 单个表单式控制台内的分区（也是滚动定位的锚点） */
 export type PanelSection = 'programs' | 'import' | 'flow' | 'settings' | 'cache';
 
+/** 舞台悬浮窗模式：收起贴边 / 简化控制条 / 详细控制台 */
+export type PanelMode = 'collapsed' | 'mini' | 'full';
+
 export type PlayerKind = 'idle' | 'audio' | 'video' | 'image' | 'html' | 'web';
 
 /** 播放器运行快照：UI 只读此对象渲染播放区状态 */

@@ -2,6 +2,7 @@
 
 import type {
   FlowConfig,
+  PanelMode,
   PanelSection,
   PlayerSnapshot,
   Program,
@@ -46,7 +47,12 @@ export interface AppApi {
   /** 某角色当前的全部候选曲目（用于节目单上的开场屏 / 结束屏摘要） */
   getRolePool(role: RoleName): Program[];
   canMoveProgram(id: string, dir: -1 | 1): boolean;
+  /** 当前悬浮窗模式：收起贴边 / 简化 / 详细 */
+  getPanelMode(): PanelMode;
+  /** 是否处于详细模式（全屏表单打开；简化与收起时为 false） */
   isPanelOpen(): boolean;
+  /** 当前实际在播的角色音乐（试听优先）；没有则为 null */
+  getActiveRole(): RoleName | null;
   getOpeningAudioUi(): OpeningAudioUi;
   isEndingAudioHintVisible(): boolean;
   getImageUrlFor(id: string | null): string | null;
@@ -95,8 +101,10 @@ export interface AppApi {
   closePanel(): void;
   /** 角落入口：未打开则打开并定位；已打开且停留在该分区则收起 */
   togglePanel(section?: PanelSection): void;
-  /** 由控制台在用户关闭窗口时回调：停止试听并恢复当前阶段音乐 */
+  /** 由控制台在离开详细模式时回调：停止试听并恢复当前阶段音乐 */
   onPanelClosed(): void;
+  /** 由控制台在进入详细模式时回调：刷新节目单与界面 */
+  onPanelOpened(): void;
   toggleFullscreen(): void;
   triggerImport(): void;
 

@@ -23,6 +23,7 @@ import {
 import type {
   FlowConfig,
   ImportProgress,
+  PanelMode,
   PanelSection,
   PersistedState,
   PlayerSnapshot,
@@ -67,7 +68,7 @@ class StageApp implements AppApi {
   /** 各角色上一次随机到的曲目，尽量不连续重复 */
   private lastRolePickId: Partial<Record<RoleName, string>> = {};
 
-  // 界面状态（单个表单式控制台窗口是否打开由 PanelManager 管理）
+  // 界面状态（悬浮窗的 收起 / 简化 / 详细 三种模式由 PanelManager 管理）
   private initialized = false;
   private clearing = false;
   private playToken = 0;
@@ -131,7 +132,10 @@ class StageApp implements AppApi {
     );
     this.rolePlayer = new RoleAudioPlayer({
       onBlockedChange: () => {
-        if (this.initialized) this.stageView.render();
+        if (this.initialized) {
+          this.stageView.render();
+          this.panels.updateChrome();
+        }
       },
       onError: (message) => {
         this.toast(message, 'error', 6500);
@@ -139,7 +143,7 @@ class StageApp implements AppApi {
       onRoleEnded: (role) => this.handleRoleEnded(role),
     });
     this.stageView = new StageView(this);
-    this.programList = new ProgramList(this, byId('program-list'), byId('program-count'));
+    this.programList = new ProgramList(this, byId('program-list'), byId('program-count'), byId('program-summary'));
     this.panels = new PanelManager(
       this,
       byId('control-panel'),
@@ -186,9 +190,7 @@ class StageApp implements AppApi {
       this.importCancelBtn.textContent = '正在取消…';
     });
 
-    // 角落悬浮按钮：两个入口都打开同一个表单式控制台，分别定位到节目单 / 流程设置
-    byId('btn-show-sidebar').addEventListener('click', () => this.togglePanel('programs'));
-    byId('btn-open-settings').addEventListener('click', () => this.togglePanel('flow'));
+    // 节目单底部的全屏显示 / 添加网页按钮（角落按钮已并入悬浮窗的简化 / 详细模式）
     byId('btn-fullscreen-side').addEventListener('click', () => this.toggleFullscreen());
     byId('btn-add-web').addEventListener('click', () => { void this.addWebProgram(); });
 
@@ -249,6 +251,8 @@ class StageApp implements AppApi {
     if (loaded && configDirty) {
       repo.saveMeta('flowConfig', this.config).catch(() => { /* 忽略持久化失败 */ });
     }
+    // 恢复悬浮窗上次的模式与位置（详细模式会挂载动态分区，之后 restoreStage 再按阶段调整）
+    this.panels.restoreMode();
     this.restoreStage();
   }
 
@@ -476,8 +480,17 @@ class StageApp implements AppApi {
     return target >= 0 && target < members.length;
   }
 
+  getPanelMode(): PanelMode {
+    return this.panels.getMode();
+  }
+
   isPanelOpen(): boolean {
     return this.panels.isOpen();
+  }
+
+  getActiveRole(): RoleName | null {
+    if (this.previewRole) return this.previewRole;
+    return this.rolePlayer.getCurrentRole();
   }
 
   getOpeningAudioUi(): OpeningAudioUi {
@@ -567,9 +580,11 @@ class StageApp implements AppApi {
       return;
     }
     if (this.previewRole) this.abortPreview();
-    // 从开场屏 / 过场 / 结束屏开始播放时自动收起控制台，避免遮挡画面；
-    // 已经在演出中、从展开的控制台里连续切歌时保持展开，方便继续换节目
-    if (this.stage !== 'PLAYING') this.panels.dismiss();
+    // 从开场屏 / 过场 / 结束屏开始播放时，把详细控制台折叠为简化控制条，避免遮挡画面；
+    // 已经在演出中、从展开的详细控制台里连续切歌时保持展开，方便继续换节目
+    if (this.stage !== 'PLAYING' && this.panels.getMode() === 'full') {
+      this.panels.showMini({ notify: false });
+    }
     const token = ++this.playToken;
     this.currentProgramId = program.id;
     this.stage = 'PLAYING';
@@ -845,11 +860,13 @@ class StageApp implements AppApi {
     // 若当前正在播放该角色，RolePlayer 会原地更新音量/循环，不重新加载
     this.syncRoleForStage();
     this.stageView.render();
+    this.panels.updateChrome();
   }
 
   toggleRoleMute(): void {
     this.rolePlayer.toggleMuted();
     this.stageView.render();
+    this.panels.updateChrome();
   }
 
   togglePreview(role: RoleName): void {
@@ -857,6 +874,7 @@ class StageApp implements AppApi {
       this.abortPreview();
       this.syncRoleForStage();
       this.stageView.render();
+      this.panels.updateChrome();
       return;
     }
     if (this.previewRole) this.abortPreview();
@@ -877,6 +895,7 @@ class StageApp implements AppApi {
     this.previewRole = role;
     this.panels.setPreviewRole(role);
     this.stageView.render();
+    this.panels.updateChrome();
     const cfg = getRoleConfig(this.config, role);
     // 多候选时试听也随机选一首（不占用正式播放的已选曲目）
     let program = candidates[0];
@@ -895,6 +914,7 @@ class StageApp implements AppApi {
     this.panels.setPreviewRole(null);
     this.syncRoleForStage();
     this.stageView.render();
+    this.panels.updateChrome();
   };
 
   private abortPreview(): void {
@@ -902,6 +922,7 @@ class StageApp implements AppApi {
     this.previewRole = null;
     this.panels.setPreviewRole(null);
     this.rolePlayer.stopPreview();
+    this.panels.updateChrome();
   }
 
   private readonly handleRoleEnded = (role: RoleName): void => {
@@ -930,12 +951,14 @@ class StageApp implements AppApi {
     if (!role) {
       this.rolePick = null;
       void this.rolePlayer.setRole(null, null, null);
+      this.panels.updateChrome();
       return;
     }
     const candidates = this.roleCandidates(role);
     if (!candidates.length) {
       this.rolePick = null;
       void this.rolePlayer.setRole(null, null, null);
+      this.panels.updateChrome();
       return;
     }
     // 同一阶段内复用已选中的曲目（改音量 / 循环 / 开关时不会重新随机或重载）；
@@ -955,6 +978,7 @@ class StageApp implements AppApi {
       if (!program) {
         this.rolePick = null;
         void this.rolePlayer.setRole(null, null, null);
+        this.panels.updateChrome();
         return;
       }
       this.rolePick = { role, program };
@@ -965,6 +989,7 @@ class StageApp implements AppApi {
       volume: cfg.volume,
       outputId: this.config.audioOutputId,
     });
+    this.panels.updateChrome();
   }
 
   // ================================================================ AppApi：配置与音频输出
@@ -1278,6 +1303,7 @@ class StageApp implements AppApi {
 
   closePanel(): void {
     this.panels.close();
+    this.stageView.render();
   }
 
   togglePanel(section?: PanelSection): void {
@@ -1290,6 +1316,14 @@ class StageApp implements AppApi {
     if (this.previewRole) this.abortPreview();
     this.syncRoleForStage();
     this.stageView.render();
+    this.panels.updateChrome();
+  }
+
+  onPanelOpened(): void {
+    if (!this.initialized) return;
+    this.programList.render();
+    this.stageView.render();
+    this.panels.updateChrome();
   }
 
   toggleFullscreen(): void {
@@ -1599,6 +1633,7 @@ class StageApp implements AppApi {
   private handlePlayerState(): void {
     if (!this.initialized) return;
     this.stageView.render();
+    this.panels.updateChrome();
     const snap = this.player.getSnapshot();
     if (this.stage === 'PLAYING' && !snap.loading && !snap.error) this.persistStateThrottled(800);
     if (this.stage === 'PLAYING' && snap.blocked) {
@@ -1609,6 +1644,7 @@ class StageApp implements AppApi {
   private handlePlayerTick(): void {
     if (!this.initialized) return;
     this.stageView.updatePlaybackUi();
+    this.panels.updateChrome();
     if (this.stage === 'PLAYING') this.persistStateThrottled(900);
   }
 
@@ -1635,7 +1671,7 @@ class StageApp implements AppApi {
     if (this.panels.isOpen()) {
       if (ev.key === 'Escape') {
         ev.preventDefault();
-        this.panels.close();
+        this.panels.showMini();
       }
       return;
     }
@@ -1795,6 +1831,7 @@ class StageApp implements AppApi {
     if (!this.initialized) return;
     this.stageView.render();
     this.programList.render();
+    this.panels.updateChrome();
   }
 
   /** 兼容未使用的导入辅助引用（保持 tree-shaking 明确） */

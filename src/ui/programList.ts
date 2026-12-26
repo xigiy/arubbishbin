@@ -10,13 +10,17 @@ export class ProgramList {
   constructor(
     private readonly app: AppApi,
     private readonly container: HTMLElement,
-    private readonly countEl: HTMLElement
+    private readonly countEl: HTMLElement,
+    private readonly summaryEl: HTMLElement | null = null
   ) {}
 
   render(): void {
     // 角色音乐（暖场 / 开场 / 过场 / 结束）不在节目单中逐条显示，只在上下两端的「开场屏 / 结束屏」标记里摘要
     const ordered = this.app.getStagePrograms();
+    const allOrdered = this.app.getOrderedPrograms();
     const totalSize = ordered.reduce((sum, p) => sum + p.size, 0);
+    const allSize = allOrdered.reduce((sum, p) => sum + p.size, 0);
+    const roleCount = Math.max(0, allOrdered.length - ordered.length);
     this.countEl.textContent = ordered.length ? `${ordered.length} 个节目 · ${formatBytes(totalSize)}` : '0 个节目';
     clearNode(this.container);
 
@@ -43,6 +47,10 @@ export class ProgramList {
       const currentId = this.app.getStage() === 'PLAYING' && this.app.getCurrentProgram() ? this.app.getCurrentProgram()!.id : null;
       let displayIndex = 0;
 
+      if (this.summaryEl) {
+        this.summaryEl.textContent = `普通节目 ${ordered.length} 个 · 分组 ${groups.length} 个 · 角色音乐 ${roleCount} 首（${formatBytes(allSize - totalSize)}）· 缓存合计 ${formatBytes(allSize)}`;
+      }
+
       for (let g = 0; g < groups.length; g++) {
         const group = groups[g];
         const section = E('section', { class: 'program-group', 'aria-label': '分组 ' + group.name });
@@ -60,6 +68,10 @@ export class ProgramList {
         }
         this.container.appendChild(section);
       }
+    }
+
+    if (this.summaryEl && !ordered.length) {
+      this.summaryEl.textContent = `普通节目 0 个 · 角色音乐 ${roleCount} 首（${formatBytes(allSize - totalSize)}）· 缓存合计 ${formatBytes(allSize)}`;
     }
 
     this.container.appendChild(this.buildStageMarker('ending'));
@@ -136,6 +148,8 @@ export class ProgramList {
       metaLine.appendChild(E('span', { class: 'mini-tag', text: 'iframe 沙箱' }));
     }
 
+    const pathText = p.type === 'web' ? (p.url || p.relativePath) : p.relativePath;
+
     const mainBtn = E('button', {
       class: 'program-main',
       type: 'button',
@@ -144,7 +158,7 @@ export class ProgramList {
       onClick: () => this.app.playProgram(p.id),
     },
       E('span', { class: 'program-index', text: (displayIndex < 10 ? '0' : '') + displayIndex }),
-      E('span', { class: 'program-body' }, titleLine, metaLine)
+      E('span', { class: 'program-body' }, titleLine, metaLine, E('span', { class: 'program-path', text: pathText }))
     );
 
     const canUp = this.app.canMoveProgram(p.id, -1);

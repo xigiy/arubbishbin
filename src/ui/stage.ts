@@ -20,10 +20,6 @@ export class StageView {
   private readonly openingOverlay = byId('opening-overlay');
   private readonly endingOverlay = byId('ending-overlay');
   private readonly endShowBtn = byId<HTMLButtonElement>('btn-end-show');
-  private readonly showSidebarBtn = byId<HTMLButtonElement>('btn-show-sidebar');
-  private readonly openSettingsBtn = byId<HTMLButtonElement>('btn-open-settings');
-  private readonly quickPrevBtn = byId<HTMLButtonElement>('btn-quick-prev');
-  private readonly quickNextBtn = byId<HTMLButtonElement>('btn-quick-next');
   private readonly stagePill = byId('stage-pill');
   private readonly stageNote = byId('stage-note');
 
@@ -118,9 +114,6 @@ export class StageView {
   private bindControls(): void {
     this.btnStartShow.addEventListener('click', () => this.app.startShow());
     this.endShowBtn.addEventListener('click', () => { void this.app.requestEndShow(); });
-    // 左下 / 右下角快速换节目按钮
-    this.quickPrevBtn.addEventListener('click', () => this.app.prevProgram());
-    this.quickNextBtn.addEventListener('click', () => this.app.nextProgram());
     this.btnEndingReturn.addEventListener('click', () => this.app.returnFromEnding());
     this.btnEndingClose.addEventListener('click', () => this.app.closeEnding());
     this.btnReopenEnding.addEventListener('click', () => this.app.reopenEnding());
@@ -189,13 +182,6 @@ export class StageView {
     const interludeVisible = hasPrograms && stage === 'INTERLUDE';
     const playerVisible = hasPrograms && stage === 'PLAYING';
 
-    // 角落入口高亮：单个控制台窗口打开时「控制台」「设置」两个入口同时点亮
-    const panelOpen = this.app.isPanelOpen();
-    toggleClass(this.showSidebarBtn, 'is-active', panelOpen);
-    this.showSidebarBtn.setAttribute('aria-expanded', panelOpen ? 'true' : 'false');
-    toggleClass(this.openSettingsBtn, 'is-active', panelOpen);
-    this.openSettingsBtn.setAttribute('aria-expanded', panelOpen ? 'true' : 'false');
-
     // 主区域各层
     this.setOnboardingVisible(!hasPrograms);
     this.setHidden(this.interludeScreen, !interludeVisible);
@@ -221,11 +207,6 @@ export class StageView {
 
     // 顶部当前节目悬浮条
     this.renderTopbar(stage, current);
-
-    // 角落换节目按钮：仅在演出中且有相邻节目时可用
-    const canNav = stage === 'PLAYING' && !!current;
-    this.quickPrevBtn.disabled = !(canNav && snap.hasPrev);
-    this.quickNextBtn.disabled = !(canNav && snap.hasNext);
 
     this.updateFullscreenLabels();
   }

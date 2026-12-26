@@ -26,7 +26,7 @@
         <div class="onboarding-steps">
           <div class="onboarding-step"><span>01</span>导入文件夹，分片写入本地缓存</div>
           <div class="onboarding-step"><span>02</span>在控制台里确认暖场 / 开场 / 过场 / 结束音乐</div>
-          <div class="onboarding-step"><span>03</span>开场屏点击开始，从节目单直接换节目</div>
+          <div class="onboarding-step"><span>03</span>开场屏点击开始，用右下角悬浮条换节目</div>
         </div>
       </section>
 
@@ -197,56 +197,109 @@
       </div>
     </section>
 
-    <!-- ============================ 左下角悬浮按钮 ============================ -->
-    <nav id="dock-left" class="dock dock-left" aria-label="控制台与换节目">
-      <button id="btn-show-sidebar" class="dock-btn dock-btn-primary" type="button" aria-expanded="false" title="打开或收起控制台（节目单 / 导入 / 流程 / 播放 / 缓存）">☰ 控制台</button>
-      <button id="btn-quick-prev" class="dock-btn" type="button" title="上一个节目" disabled>◁ 上一个</button>
-    </nav>
-
-    <!-- ============================ 右下角悬浮按钮 ============================ -->
-    <nav id="dock-right" class="dock dock-right" aria-label="换节目与设置">
-      <button id="btn-quick-next" class="dock-btn" type="button" title="下一个节目" disabled>下一个 ▷</button>
-      <button id="btn-open-settings" class="dock-btn dock-btn-primary" type="button" aria-expanded="false" title="打开或收起控制台并定位到流程设置">⚙︎ 设置</button>
-    </nav>
-
-    <!-- ============================ 单个表单式悬浮窗（可拖动，默认停靠右下角） ============================ -->
-    <aside id="control-panel" class="float-window control-window" aria-label="舞台控制台" aria-hidden="true">
-      <header class="float-head" data-drag-handle>
-        <div class="float-title-wrap">
-          <span class="float-grip" aria-hidden="true"></span>
-          <div>
-            <div class="float-kicker">STAGE CONTROL</div>
-            <h2 class="float-title">舞台控制台</h2>
-          </div>
+    <!-- ============================ 舞台悬浮窗：简化（迷你条）/ 详细（表单控制台）/ 收起（贴边） ============================ -->
+    <aside id="control-panel" class="float-window control-window" data-mode="none" aria-label="舞台控制台" aria-hidden="true">
+      <!-- 简化模式：只保留上一个 / 播放暂停 / 下一个等按钮 -->
+      <div id="panel-mini" class="panel-mini" aria-label="简化控制条">
+        <div class="mini-drag" data-mini-drag>
+          <span class="float-grip mini-grip" aria-hidden="true"></span>
+          <span id="mini-stage-badge" class="stage-pill mini-stage-badge stage-empty">待导入</span>
+          <span class="mini-now">
+            <span id="mini-title" class="mini-title">舞台播放器</span>
+            <span id="mini-sub" class="mini-sub">未导入节目</span>
+          </span>
         </div>
-        <button id="panel-close" class="icon-btn float-close" type="button" title="收起控制台" aria-label="收起控制台">×</button>
-      </header>
-      <nav id="panel-nav" class="panel-nav" aria-label="表单分区跳转">
-        <button id="btn-nav-programs" class="nav-btn is-active" type="button" data-jump="programs" aria-current="true">节目单</button>
-        <button id="btn-import" class="nav-btn" type="button" data-jump="import" aria-current="false">导入</button>
-        <button id="btn-flow" class="nav-btn" type="button" data-jump="flow" aria-current="false">流程设置</button>
-        <button id="btn-settings" class="nav-btn" type="button" data-jump="settings" aria-current="false">播放设置</button>
-        <button id="btn-cache" class="nav-btn" type="button" data-jump="cache" aria-current="false">缓存管理</button>
-      </nav>
-      <div id="panel-body" class="panel-body">
-        <section id="section-programs" class="form-section form-section-programs" data-section="programs" aria-label="节目单">
-          <div class="form-section-head">
-            <span class="form-step" aria-hidden="true">01</span>
-            <h2 class="form-section-title">节目单</h2>
-            <span id="stage-pill" class="stage-pill">待导入</span>
-            <span id="program-count" class="muted small">0 个节目</span>
+        <div class="mini-transport">
+          <button id="mini-prev" class="mini-btn" type="button" title="上一个节目" aria-label="上一个节目" disabled>◁</button>
+          <button id="mini-play" class="mini-btn mini-btn-main" type="button" title="播放 / 暂停" aria-label="播放或暂停">▶︎</button>
+          <button id="mini-next" class="mini-btn" type="button" title="下一个节目" aria-label="下一个节目" disabled>▷</button>
+        </div>
+        <div class="mini-actions">
+          <button id="mini-open-full" class="mini-btn mini-btn-text" type="button" title="打开详细控制台">详细</button>
+          <button id="mini-collapse" class="mini-btn mini-btn-text" type="button" title="收起并贴到屏幕边缘">收起</button>
+        </div>
+      </div>
+
+      <!-- 详细模式：可拖动的表单式控制台（实时概览 + 五个表单分区） -->
+      <div id="panel-full" class="panel-full">
+        <header class="float-head" data-full-drag>
+          <div class="float-title-wrap">
+            <span class="float-grip" aria-hidden="true"></span>
+            <div>
+              <div class="float-kicker">STAGE CONTROL</div>
+              <h2 class="float-title">舞台控制台</h2>
+            </div>
           </div>
-          <div id="program-list" class="program-list form-program-list" aria-label="节目列表"></div>
-          <div class="form-actions">
-            <button id="btn-import-quick" class="btn btn-primary btn-small" type="button" title="选择文件夹导入节目">＋ 导入</button>
-            <button id="btn-add-web" class="tool-btn tool-btn-small" type="button" title="手动添加网页节目">＋ 添加网页</button>
-            <button id="btn-fullscreen-side" class="tool-btn tool-btn-small" type="button">全屏显示</button>
+          <div class="float-head-actions">
+            <button id="panel-to-mini" class="head-btn" type="button" title="切换为简化控制条">简化</button>
+            <button id="panel-close" class="head-btn" type="button" title="收起并贴到屏幕边缘">收起</button>
           </div>
-          <div id="stage-note" class="stage-note">导入后进入开场屏</div>
+        </header>
+
+        <section id="panel-status" class="panel-status" aria-label="实时运行状态">
+          <div class="status-top">
+            <span id="status-stage" class="stage-pill stage-empty">待导入</span>
+            <span id="status-state" class="status-state">等待导入</span>
+            <span id="status-progress-text" class="status-progress-text">--:-- / --:--</span>
+            <span id="status-volume" class="status-volume">音量 —</span>
+          </div>
+          <div class="status-progress" aria-hidden="true"><i id="status-progress-fill"></i></div>
+          <div class="status-now">
+            <span class="status-key">当前节目</span>
+            <span class="status-current-wrap">
+              <span id="status-current" class="status-current">暂无节目</span>
+              <span id="status-current-path" class="status-current-path">先导入文件夹或添加网页节目</span>
+            </span>
+          </div>
+          <div class="status-meta">
+            <span id="status-next-note">上一个 / 下一个：—</span>
+            <span id="status-role">角色音乐：未播放</span>
+          </div>
+          <div class="status-actions">
+            <button id="status-prev" class="status-btn" type="button" title="上一个节目" disabled>◁ 上一个</button>
+            <button id="status-play" class="status-btn status-btn-main" type="button" title="播放 / 暂停">▶︎ 播放</button>
+            <button id="status-next-btn" class="status-btn" type="button" title="下一个节目" disabled>下一个 ▷</button>
+            <button id="status-stop" class="status-btn status-btn-ghost" type="button" title="停止并返回过场" disabled>停止</button>
+            <button id="status-mute" class="status-btn status-btn-ghost" type="button" title="静音 / 取消静音" disabled>静音</button>
+          </div>
+          <div id="status-counts" class="status-counts">普通节目 0 个 · 分组 0 个 · 角色音乐 0 首 · 缓存 0 B</div>
         </section>
-        <div id="panel-sections"></div>
+
+        <nav id="panel-nav" class="panel-nav" aria-label="表单分区跳转">
+          <button id="btn-nav-programs" class="nav-btn is-active" type="button" data-jump="programs" aria-current="true">节目单</button>
+          <button id="btn-import" class="nav-btn" type="button" data-jump="import" aria-current="false">导入</button>
+          <button id="btn-flow" class="nav-btn" type="button" data-jump="flow" aria-current="false">流程设置</button>
+          <button id="btn-settings" class="nav-btn" type="button" data-jump="settings" aria-current="false">播放设置</button>
+          <button id="btn-cache" class="nav-btn" type="button" data-jump="cache" aria-current="false">缓存管理</button>
+        </nav>
+        <div id="panel-body" class="panel-body">
+          <section id="section-programs" class="form-section form-section-programs" data-section="programs" aria-label="节目单">
+            <div class="form-section-head">
+              <span class="form-step" aria-hidden="true">01</span>
+              <h2 class="form-section-title">节目单</h2>
+              <span id="stage-pill" class="stage-pill">待导入</span>
+              <span id="program-count" class="muted small">0 个节目</span>
+            </div>
+            <div id="program-list" class="program-list form-program-list" aria-label="节目列表"></div>
+            <div id="program-summary" class="program-summary">暂无普通节目</div>
+            <div class="form-actions">
+              <button id="btn-import-quick" class="btn btn-primary btn-small" type="button" title="选择文件夹导入节目">＋ 导入</button>
+              <button id="btn-add-web" class="tool-btn tool-btn-small" type="button" title="手动添加网页节目">＋ 添加网页</button>
+              <button id="btn-fullscreen-side" class="tool-btn tool-btn-small" type="button">全屏显示</button>
+            </div>
+            <div id="stage-note" class="stage-note">导入后进入开场屏</div>
+          </section>
+          <div id="panel-sections"></div>
+        </div>
       </div>
     </aside>
+
+    <!-- 收起（贴边）把手：点击展开到上次模式，按住可拖动并吸附左 / 右边缘 -->
+    <button id="panel-peek" class="panel-peek is-hidden" type="button" data-side="right" data-stage="EMPTY" aria-label="展开舞台控制台" aria-hidden="true" title="点击展开控制台；按住可拖动并吸附到左 / 右边缘">
+      <span class="peek-grip" aria-hidden="true"></span>
+      <span id="peek-dot" class="peek-dot" aria-hidden="true"></span>
+      <span class="peek-label">舞台</span>
+    </button>
 
     <!-- 全局文件夹选择器：不依赖控制台窗口是否打开（引导页 / 控制台都可触发） -->
     <input id="folder-input" class="visually-hidden-file" type="file" webkitdirectory directory multiple tabindex="-1" aria-hidden="true">
