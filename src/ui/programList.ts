@@ -1,0 +1,155 @@
+// 节目单：按子文件夹分组展示，支持点击播放、上下移动、重命名/编辑网页、删除。
+
+import type { AppApi } from '../appTypes';
+import { ROLE_AUTO_HINT, TYPE_LABEL } from '../constants';
+import type { Program, RoleName } from '../types';
+import { formatBytes } from '../utils';
+import { clearNode, E } from './dom';
+
+export class ProgramList {
+  constructor(
+    private readonly app: AppApi,
+    private readonly container: HTMLElement,
+    private readonly countEl: HTMLElement
+  ) {}
+
+  render(): void {
+    const ordered = this.app.getOrderedPrograms();
+    const totalSize = ordered.reduce((sum, p) => sum + p.size, 0);
+    this.countEl.textContent = ordered.length ? `${ordered.length} 个节目 · ${formatBytes(totalSize)}` : '0 个节目';
+    clearNode(this.container);
+
+    if (!ordered.length) {
+      this.container.appendChild(
+        E('div', { class: 'list-empty' },
+          E('div', { class: 'list-empty-mark', text: '◇' }),
+          E('div', { class: 'list-empty-title', text: '节目单还是空的' }),
+          E('div', { class: 'list-empty-sub', text: '点击上方「导入文件夹」，或选择「添加网页」' })
+        )
+      );
+      return;
+    }
+
+    // ordered 已按「分组首次出现顺序 + 组内 order」展开，因此相邻同名分组即同一组
+    const groups: Array<{ name: string; items: Program[] }> = [];
+    for (let i = 0; i < ordered.length; i++) {
+      const p = ordered[i];
+      const last = groups.length ? groups[groups.length - 1] : null;
+      if (last && last.name === p.group) last.items.push(p);
+      else groups.push({ name: p.group, items: [p] });
+    }
+
+    const currentId = this.app.getStage() === 'PLAYING' && this.app.getCurrentProgram() ? this.app.getCurrentProgram()!.id : null;
+    let displayIndex = 0;
+
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g];
+      const section = E('section', { class: 'program-group', 'aria-label': '分组 ' + group.name });
+      section.appendChild(
+        E('div', { class: 'group-head' },
+          E('span', { class: 'group-glyph', text: '▸' }),
+          E('span', { class: 'group-name', title: group.name, text: group.name }),
+          E('span', { class: 'group-count', text: String(group.items.length) })
+        )
+      );
+
+      for (let i = 0; i < group.items.length; i++) {
+        displayIndex++;
+        section.appendChild(this.buildRow(group.items[i], displayIndex, currentId));
+      }
+      this.container.appendChild(section);
+    }
+  }
+
+  private buildRow(p: Program, displayIndex: number, currentId: string | null): HTMLElement {
+    const isCurrent = currentId === p.id;
+    const support = this.app.getSupport(p);
+    const roleLabels = this.app.getRoleLabels(p.id);
+    const isMedia = p.type === 'audio' || p.type === 'video';
+
+    const titleLine = E('span', { class: 'program-title-line' },
+      E('span', { class: 'program-name', text: p.name })
+    );
+    for (let r = 0; r < roleLabels.length; r++) {
+      titleLine.appendChild(E('span', { class: 'role-tag', text: roleLabels[r] }));
+    }
+
+    const metaLine = E('span', { class: 'program-meta-line' },
+      E('span', { class: 'type-chip type-' + p.type, text: TYPE_LABEL[p.type] })
+    );
+    if (isMedia) {
+      metaLine.appendChild(
+        E('span', { class: 'support support-' + support.level, title: support.detail },
+          E('i', { class: 'support-dot' }),
+          support.label
+        )
+      );
+      metaLine.appendChild(E('span', { class: 'program-size', text: formatBytes(p.size) }));
+    } else if (p.type === 'web') {
+      metaLine.appendChild(E('span', { class: 'mini-tag', text: p.openMode === 'window' ? '跳转新窗口' : 'iframe 嵌入' }));
+    } else if (p.type === 'image') {
+      metaLine.appendChild(E('span', { class: 'program-size', text: formatBytes(p.size) }));
+    } else if (p.type === 'html') {
+      metaLine.appendChild(E('span', { class: 'mini-tag', text: 'iframe 沙箱' }));
+    }
+
+    const mainBtn = E('button', {
+      class: 'program-main',
+      type: 'button',
+      title: `点击播放${isCurrent ? '（当前节目）' : ''}：${p.relativePath}`,
+      'aria-label': `播放节目 ${p.name}`,
+      onClick: () => this.app.playProgram(p.id),
+    },
+      E('span', { class: 'program-index', text: (displayIndex < 10 ? '0' : '') + displayIndex }),
+      E('span', { class: 'program-body' }, titleLine, metaLine)
+    );
+
+    const canUp = this.app.canMoveProgram(p.id, -1);
+    const canDown = this.app.canMoveProgram(p.id, 1);
+    const isWeb = p.type === 'web';
+
+    const actions = E('div', { class: 'program-actions' },
+      E('button', {
+        class: 'row-action',
+        type: 'button',
+        title: '在分组内上移',
+        'aria-label': `上移 ${p.name}`,
+        disabled: !canUp,
+        onClick: (ev: Event) => { ev.stopPropagation(); this.app.moveProgram(p.id, -1); },
+      }, '↑'),
+      E('button', {
+        class: 'row-action',
+        type: 'button',
+        title: '在分组内下移',
+        'aria-label': `下移 ${p.name}`,
+        disabled: !canDown,
+        onClick: (ev: Event) => { ev.stopPropagation(); this.app.moveProgram(p.id, 1); },
+      }, '↓'),
+      E('button', {
+        class: 'row-action',
+        type: 'button',
+        title: isWeb ? '编辑网页地址 / 打开方式' : '重命名节目',
+        'aria-label': isWeb ? `编辑网页 ${p.name}` : `重命名 ${p.name}`,
+        onClick: (ev: Event) => {
+          ev.stopPropagation();
+          if (isWeb) void this.app.editWebProgram(p.id);
+          else void this.app.renameProgram(p.id);
+        },
+      }, '改'),
+      E('button', {
+        class: 'row-action row-action-danger',
+        type: 'button',
+        title: '删除节目（同时清除本地缓存）',
+        'aria-label': `删除 ${p.name}`,
+        onClick: (ev: Event) => { ev.stopPropagation(); void this.app.deleteProgram(p.id); },
+      }, '删')
+    );
+
+    return E('div', { class: 'program-row' + (isCurrent ? ' is-current' : ''), 'data-program-id': p.id }, mainBtn, actions);
+  }
+}
+
+/** 提示用：角色自动识别规则摘要（供面板/README 共用，避免漂移） */
+export function roleRuleSummary(role: RoleName): string {
+  return ROLE_AUTO_HINT[role];
+}

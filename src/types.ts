@@ -1,0 +1,133 @@
+// 全局领域模型与类型定义
+
+/** 晚会阶段状态机：开场屏 → 节目播放 ⇄ 过场 → 结束屏 */
+export type Stage = 'OPENING' | 'PLAYING' | 'INTERLUDE' | 'ENDING';
+
+export type ProgramType = 'audio' | 'video' | 'html' | 'image' | 'web';
+
+export type WebOpenMode = 'iframe' | 'window';
+
+export type RoleName = 'opening' | 'interlude' | 'ending';
+
+/** 浏览器对某个节目格式/编码的支持程度 */
+export type SupportLevel = 'yes' | 'maybe' | 'no';
+
+export interface SupportInfo {
+  level: SupportLevel;
+  /** 列表中最终展示的短标签：可播放 / 可能不支持 */
+  label: string;
+  /** 悬浮提示与播放失败提示使用的详细说明 */
+  detail: string;
+  mime: string;
+}
+
+/** 单个节目的元数据（保存在 IndexedDB 的 programs 表） */
+export interface Program {
+  id: string;
+  /** 展示名称（通常为去掉扩展名的文件名，可重命名） */
+  name: string;
+  type: ProgramType;
+  /** 小写扩展名；手动添加的网页为空字符串 */
+  ext: string;
+  /** 原始相对路径（含所选根文件夹）；手动添加的网页为网址 */
+  relativePath: string;
+  /** 列表分组名（相对所选根目录的子文件夹路径；手动添加为「手动添加」） */
+  group: string;
+  /** 文件字节数；网页快捷方式与手动添加的网址为 0 */
+  size: number;
+  /** 排序序号（同一分组内按此升序） */
+  order: number;
+  addedAt: number;
+  /** 仅 type === 'web' 使用 */
+  url?: string;
+  openMode?: WebOpenMode;
+}
+
+export interface RoleTrackConfig {
+  programId: string | null;
+  /** 是否循环（默认 true） */
+  loop: boolean;
+  /** 0–100 */
+  volume: number;
+}
+
+/** 流程、屏幕与角色音乐配置（保存在 IndexedDB 的 meta.flowConfig） */
+export interface FlowConfig {
+  openingTitle: string;
+  openingSubtitle: string;
+  openingBgColor: string;
+  openingBgImageId: string | null;
+  /** 高级选项：以已导入的 HTML 文件作为开场屏内容（优先于默认标题/背景图） */
+  openingHtmlId: string | null;
+
+  endingTitle: string;
+  endingSubtitle: string;
+  endingBgColor: string;
+  endingBgImageId: string | null;
+
+  openingMusic: RoleTrackConfig;
+  interludeMusic: RoleTrackConfig;
+  endingMusic: RoleTrackConfig;
+
+  /** 过场音乐总开关 */
+  interludeEnabled: boolean;
+  /** 节目自然结束后是否自动播放下一个节目 */
+  autoplayNext: boolean;
+  /** 大视频是否优先使用 MediaSource 分片流式播放（不支持或失败时自动回退 Blob） */
+  useMSE: boolean;
+  /** 音频输出设备 ID；空字符串表示系统默认。浏览器不支持 setSinkId 时忽略 */
+  audioOutputId: string;
+}
+
+/** 播放状态记忆（保存在 meta.appState），用于刷新/重开后恢复 */
+export interface PersistedState {
+  stage: Stage;
+  currentProgramId: string | null;
+  /** 当前音/视频播放进度（秒） */
+  currentTime: number;
+  /** 结束屏「关闭晚会」后是否处于黑屏状态 */
+  endingClosed: boolean;
+  /** 视频是否处于「仅播放音轨」模式 */
+  audioOnly: boolean;
+}
+
+export type PanelName = 'flow' | 'settings' | 'cache';
+
+export type PlayerKind = 'idle' | 'audio' | 'video' | 'image' | 'html' | 'web';
+
+/** 播放器运行快照：UI 只读此对象渲染播放区状态 */
+export interface PlayerSnapshot {
+  programId: string | null;
+  kind: PlayerKind;
+  loading: boolean;
+  error: string | null;
+  /** 浏览器自动播放限制拦截了 play()，需要用户点击/按键后重试 */
+  blocked: boolean;
+  currentTime: number;
+  /** 未知或非媒体时为 NaN */
+  duration: number;
+  paused: boolean;
+  ended: boolean;
+  muted: boolean;
+  /** 0–1 */
+  volume: number;
+  audioOnly: boolean;
+  /** MediaSource 流式播放中，只能拖动到已缓冲区间 */
+  seekLimited: boolean;
+  hasPrev: boolean;
+  hasNext: boolean;
+}
+
+export interface WebFormResult {
+  name: string;
+  url: string;
+  openMode: WebOpenMode;
+}
+
+export interface ImportProgress {
+  currentName: string;
+  done: number;
+  total: number;
+  bytesDone: number;
+  bytesTotal: number;
+}

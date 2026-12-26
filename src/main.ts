@@ -1,0 +1,1609 @@
+// 舞台播放器主应用：初始化、阶段状态机（OPENING → PLAYING ⇄ INTERLUDE → ENDING）、
+// 角色音乐协调、导入、持久化恢复、缓存管理与全局快捷键。
+//
+// 单路音频约束：
+//   1. 节目播放只使用 ProgramPlayer 内的一个 <video>；
+//   2. 角色音乐只使用 RoleAudioPlayer 内的一个 <audio>；
+//   3. 进入 PLAYING 前先 await rolePlayer.fadeOutAndStop()；进入过场/结束前先 release() 节目播放器；
+//   4. 试听复用角色音乐 <audio>，期间不允许节目正在发声。
+
+import type { AppApi, OpeningAudioUi } from './appTypes';
+import {
+  ROLE_CONFIG_KEY,
+  ROLE_LABEL,
+  ROLE_ORDER,
+  createDefaultFlowConfig,
+  createDefaultState,
+  detectRoleFromPath,
+  getRoleConfig,
+  isMediaProgram,
+  normalizeFlowConfig,
+  normalizePersistedState,
+} from './constants';
+import type {
+  FlowConfig,
+  ImportProgress,
+  PanelName,
+  PersistedState,
+  PlayerSnapshot,
+  Program,
+  RoleName,
+  RoleTrackConfig,
+  Stage,
+  SupportInfo,
+} from './types';
+import * as repo from './storage/repository';
+import { assembleBlobFromChunks } from './storage/repository';
+import { detectSupport } from './importer/capability';
+import { importItems, scanFolderFiles } from './importer/folderImporter';
+import type { ImportResult } from './importer/folderImporter';
+import { ProgramPlayer } from './player/playerManager';
+import type { PlayerCallbacks } from './player/playerManager';
+import { RoleAudioPlayer } from './flow/roleAudio';
+import { StageView } from './ui/stage';
+import { ProgramList } from './ui/programList';
+import { PanelManager } from './ui/panels';
+import { confirmDialog, isModalOpen, openWebDialog, promptDialog, toast } from './ui/feedback';
+import { byId } from './ui/dom';
+import { clamp, errMessage, formatBytes, isTypingTarget } from './utils';
+
+class StageApp implements AppApi {
+  // 业务状态
+  private programs: Program[] = [];
+  private programMap = new Map<string, Program>();
+  private supportMap = new Map<string, SupportInfo>();
+  private orderedCache: Program[] | null = null;
+  private config: FlowConfig = createDefaultFlowConfig();
+  private stage: Stage = 'OPENING';
+  private currentProgramId: string | null = null;
+  private endingClosed = false;
+  private audioOnly = false;
+  private state: PersistedState = createDefaultState();
+
+  // 界面状态
+  private sidebarHidden = false;
+  private initialized = false;
+  private clearing = false;
+  private playToken = 0;
+  private lastEscAt = 0;
+  private lastSeekToastAt = 0;
+  private endConfirming = false;
+
+  // 组件
+  private player!: ProgramPlayer;
+  private rolePlayer!: RoleAudioPlayer;
+  private stageView!: StageView;
+  private programList!: ProgramList;
+  private panels!: PanelManager;
+
+  // DOM
+  private folderInput!: HTMLInputElement;
+  private importOverlay!: HTMLElement;
+  private importFileEl!: HTMLElement;
+  private importCountEl!: HTMLElement;
+  private importBytesEl!: HTMLElement;
+  private importBarFill!: HTMLElement;
+  private importCancelBtn!: HTMLButtonElement;
+
+  // 导入与预览
+  private importing = false;
+  private importCancel = false;
+  private previewRole: RoleName | null = null;
+
+  // 覆盖层图片 / HTML 的 objectURL 缓存（按需加载，不使用时立刻撤销）
+  private imageUrls = new Map<string, string>();
+  private imageLoading = new Map<string, Promise<void>>();
+  private htmlUrls = new Map<string, string>();
+  private htmlLoading = new Map<string, Promise<void>>();
+  private assetEpoch = 0;
+
+  // 持久化
+  private saveConfigTimer: number | null = null;
+  private lastStateSaveAt = 0;
+  private idSeq = 0;
+
+  // 播放器回调（箭头函数，始终指向当前 App 实例）
+  private readonly playerCallbacks: PlayerCallbacks = {
+    onState: () => this.handlePlayerState(),
+    onTick: () => this.handlePlayerTick(),
+    onEnded: (programId) => this.handleEnded(programId),
+    onError: (message) => this.handlePlayerError(message),
+    onNotice: (message) => this.toast(message, 'info'),
+    onPlaybackStarted: () => { /* play 事件已由 onState 处理 */ },
+  };
+
+  // ================================================================ 初始化
+
+  async init(): Promise<void> {
+    this.cacheElements();
+
+    this.player = new ProgramPlayer(
+      byId<HTMLVideoElement>('program-media'),
+      byId<HTMLImageElement>('program-image'),
+      byId<HTMLIFrameElement>('program-frame'),
+      this.playerCallbacks
+    );
+    this.rolePlayer = new RoleAudioPlayer({
+      onBlockedChange: () => {
+        if (this.initialized) this.stageView.render();
+      },
+      onError: (message) => {
+        this.toast(message, 'error', 6500);
+      },
+    });
+    this.stageView = new StageView(this);
+    this.programList = new ProgramList(this, byId('program-list'), byId('program-count'));
+    this.panels = new PanelManager(
+      this,
+      byId('drawer'),
+      byId('drawer-backdrop'),
+      byId('drawer-title'),
+      byId('drawer-body'),
+      byId('drawer-close')
+    );
+
+    this.bindUi();
+    await this.loadAndRestore();
+  }
+
+  private cacheElements(): void {
+    this.folderInput = byId<HTMLInputElement>('folder-input');
+    this.importOverlay = byId('import-overlay');
+    this.importFileEl = byId('import-file');
+    this.importCountEl = byId('import-count');
+    this.importBytesEl = byId('import-bytes');
+    this.importBarFill = byId('import-bar-fill');
+    this.importCancelBtn = byId<HTMLButtonElement>('import-cancel');
+  }
+
+  private bindUi(): void {
+    // 导入入口
+    byId('btn-import').addEventListener('click', () => this.triggerImport());
+    byId('btn-import-hero').addEventListener('click', () => this.triggerImport());
+    this.folderInput.addEventListener('change', () => {
+      const files: File[] = [];
+      const list = this.folderInput.files;
+      if (list) {
+        for (let i = 0; i < list.length; i++) {
+          const f = list.item(i);
+          if (f) files.push(f);
+        }
+      }
+      // 清空 value 以便下次选择同一文件夹也能触发 change；File 对象仍保留 webkitRelativePath
+      this.folderInput.value = '';
+      void this.handleImportFiles(files);
+    });
+    this.importCancelBtn.addEventListener('click', () => {
+      this.importCancel = true;
+      this.importCancelBtn.disabled = true;
+      this.importCancelBtn.textContent = '正在取消…';
+    });
+
+    // 侧边栏工具
+    byId('btn-flow').addEventListener('click', () => this.openPanel('flow'));
+    byId('btn-settings').addEventListener('click', () => this.openPanel('settings'));
+    byId('btn-cache').addEventListener('click', () => this.openPanel('cache'));
+    byId('btn-add-web').addEventListener('click', () => { void this.addWebProgram(); });
+    byId('btn-toggle-sidebar').addEventListener('click', () => this.toggleSidebar());
+    byId('btn-show-sidebar').addEventListener('click', () => this.toggleSidebar());
+    byId('btn-fullscreen-side').addEventListener('click', () => this.toggleFullscreen());
+
+    // 开场 / 结束屏右上角工具
+    const toolMap: Array<[string, () => void]> = [
+      ['opening-tool-flow', () => this.openPanel('flow')],
+      ['opening-tool-settings', () => this.openPanel('settings')],
+      ['opening-tool-cache', () => this.openPanel('cache')],
+      ['opening-tool-fullscreen', () => this.toggleFullscreen()],
+      ['ending-tool-flow', () => this.openPanel('flow')],
+      ['ending-tool-settings', () => this.openPanel('settings')],
+      ['ending-tool-cache', () => this.openPanel('cache')],
+      ['ending-tool-fullscreen', () => this.toggleFullscreen()],
+    ];
+    for (let i = 0; i < toolMap.length; i++) {
+      byId(toolMap[i][0]).addEventListener('click', toolMap[i][1]);
+    }
+
+    // 首次用户交互：尝试解除浏览器自动播放限制
+    window.addEventListener('pointerdown', this.onUserGesture, true);
+
+    // 鼠标点击按钮后主动 blur，让空格快捷键回到「播放/暂停」而不是重复触发刚点击的按钮
+    document.addEventListener('click', (ev) => {
+      if (ev.detail > 0) {
+        const target = ev.target instanceof Element ? ev.target : null;
+        const btn = target ? target.closest('button') : null;
+        if (btn && typeof (btn as HTMLElement).blur === 'function') {
+          try { (btn as HTMLElement).blur(); } catch (err) { /* ignore */ }
+        }
+      }
+    });
+
+    document.addEventListener('keydown', this.handleKeyDown);
+
+    // 全屏状态同步
+    document.addEventListener('fullscreenchange', () => this.stageView.updateFullscreenLabels());
+    document.addEventListener('webkitfullscreenchange', () => this.stageView.updateFullscreenLabels());
+
+    // 页面隐藏/关闭前立即落盘
+    window.addEventListener('pagehide', () => this.flushPersistence());
+    window.addEventListener('beforeunload', () => this.flushPersistence());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.flushPersistence();
+    });
+  }
+
+  private async loadAndRestore(): Promise<void> {
+    let configDirty = false;
+    let loaded = false;
+    try {
+      const results = await Promise.all([
+        repo.loadPrograms(),
+        repo.loadMeta<FlowConfig>('flowConfig'),
+        repo.loadMeta<PersistedState>('appState'),
+      ]);
+      this.programs = results[0];
+      this.config = normalizeFlowConfig(results[1]);
+      this.state = normalizePersistedState(results[2]);
+      if (!results[1]) configDirty = true;
+      if (repo.sanitizeFlowConfig(this.config, this.programs)) configDirty = true;
+      loaded = true;
+    } catch (err) {
+      console.error(err);
+      this.programs = [];
+      this.config = createDefaultFlowConfig();
+      this.state = createDefaultState();
+      toast('本地存储不可用，节目与设置将无法保存：' + errMessage(err), 'error', 7000);
+    }
+
+    this.sortPrograms();
+    this.rebuildCaches();
+    this.initialized = true;
+    if (loaded && configDirty) {
+      repo.saveMeta('flowConfig', this.config).catch(() => { /* 忽略持久化失败 */ });
+    }
+    this.restoreStage();
+  }
+
+  private restoreStage(): void {
+    const saved = this.state;
+    if (!this.programs.length) {
+      this.stage = 'OPENING';
+      this.currentProgramId = null;
+      this.endingClosed = false;
+      this.audioOnly = false;
+      this.state = createDefaultState();
+      this.renderAll();
+      return;
+    }
+
+    let stage: Stage = saved.stage;
+    const savedCurrent = saved.currentProgramId ? this.getProgram(saved.currentProgramId) || null : null;
+    let current: Program | null = savedCurrent;
+    if (stage === 'PLAYING' && (!current || (current.type === 'web' && current.openMode === 'window'))) {
+      // 上次正在播放的节目已不存在（或为外跳网页），退回过场状态
+      stage = 'INTERLUDE';
+      current = null;
+    }
+
+    this.stage = stage;
+    this.currentProgramId = stage === 'PLAYING' && current ? current.id : null;
+    this.endingClosed = stage === 'ENDING' ? saved.endingClosed : false;
+    this.audioOnly = !!saved.audioOnly;
+
+    if (stage === 'PLAYING' && current) {
+      // 先保存恢复点的进度，再启动播放；若被自动播放策略拦截，会停在原进度等待用户点击
+      this.state = {
+        stage: 'PLAYING',
+        currentProgramId: current.id,
+        currentTime: Math.max(0, saved.currentTime || 0),
+        endingClosed: false,
+        audioOnly: this.audioOnly,
+      };
+      if (!this.clearing) repo.saveMeta('appState', this.state).catch(() => { /* ignore */ });
+      this.renderAll();
+      this.player.prepareLoading(current);
+      void this.player.start(current, {
+        startTime: saved.currentTime || 0,
+        autoplay: true,
+        audioOnly: current.type === 'video' ? this.audioOnly : false,
+        useMSE: this.config.useMSE,
+        outputId: this.config.audioOutputId,
+      });
+      return;
+    }
+
+    if (stage === 'INTERLUDE') {
+      this.state = { stage: 'INTERLUDE', currentProgramId: null, currentTime: 0, endingClosed: false, audioOnly: this.audioOnly };
+      this.renderAll();
+      this.persistStateNow();
+      this.syncRoleForStage();
+      return;
+    }
+
+    if (stage === 'ENDING') {
+      this.state = { stage: 'ENDING', currentProgramId: null, currentTime: 0, endingClosed: this.endingClosed, audioOnly: this.audioOnly };
+      this.renderAll();
+      this.persistStateNow();
+      this.syncOverlayAssets();
+      this.syncRoleForStage();
+      return;
+    }
+
+    // 默认：OPENING（开场屏）
+    this.stage = 'OPENING';
+    this.currentProgramId = null;
+    this.endingClosed = false;
+    this.state = { stage: 'OPENING', currentProgramId: null, currentTime: 0, endingClosed: false, audioOnly: this.audioOnly };
+    this.renderAll();
+    this.persistStateNow();
+    this.syncOverlayAssets();
+    this.syncRoleForStage();
+  }
+
+  // ================================================================ AppApi：只读状态
+
+  getPrograms(): Program[] {
+    return this.programs;
+  }
+
+  getOrderedPrograms(): Program[] {
+    if (this.orderedCache) return this.orderedCache;
+    // this.programs 已按 order 升序；分组顺序由组内最小 order 决定，组内按 order 展开
+    const groups = new Map<string, Program[]>();
+    for (let i = 0; i < this.programs.length; i++) {
+      const p = this.programs[i];
+      const arr = groups.get(p.group);
+      if (arr) arr.push(p);
+      else groups.set(p.group, [p]);
+    }
+    const out: Program[] = [];
+    groups.forEach((items) => {
+      for (let i = 0; i < items.length; i++) out.push(items[i]);
+    });
+    this.orderedCache = out;
+    return out;
+  }
+
+  getProgram(id: string): Program | undefined {
+    return this.programMap.get(id);
+  }
+
+  getConfig(): FlowConfig {
+    return this.config;
+  }
+
+  getStage(): Stage {
+    return this.stage;
+  }
+
+  hasPrograms(): boolean {
+    return this.programs.length > 0;
+  }
+
+  getCurrentProgram(): Program | null {
+    return this.currentProgramId ? this.programMap.get(this.currentProgramId) || null : null;
+  }
+
+  isEndingClosed(): boolean {
+    return this.endingClosed;
+  }
+
+  getSupport(program: Program): SupportInfo {
+    const info = this.supportMap.get(program.id);
+    if (info) return info;
+    const computed = detectSupport(program);
+    this.supportMap.set(program.id, computed);
+    return computed;
+  }
+
+  getRoleLabels(programId: string): string[] {
+    const labels: string[] = [];
+    for (let i = 0; i < ROLE_ORDER.length; i++) {
+      const role = ROLE_ORDER[i];
+      if (this.config[ROLE_CONFIG_KEY[role]].programId === programId) labels.push(ROLE_LABEL[role]);
+    }
+    return labels;
+  }
+
+  getRoleProgram(role: RoleName): Program | null {
+    const track = getRoleConfig(this.config, role);
+    if (!track.programId) return null;
+    const program = this.getProgram(track.programId);
+    return program && isMediaProgram(program) ? program : null;
+  }
+
+  canMoveProgram(id: string, dir: -1 | 1): boolean {
+    const program = this.getProgram(id);
+    if (!program) return false;
+    const members = this.programs.filter((p) => p.group === program.group);
+    const idx = members.findIndex((p) => p.id === id);
+    if (idx === -1) return false;
+    const target = idx + dir;
+    return target >= 0 && target < members.length;
+  }
+
+  isSidebarHidden(): boolean {
+    return this.sidebarHidden;
+  }
+
+  getOpeningAudioUi(): OpeningAudioUi {
+    const hasTrack = this.stage === 'OPENING' && !!this.getRoleProgram('opening');
+    return {
+      hasTrack,
+      hint: this.stage === 'OPENING' && this.rolePlayer.isBlockedFor('opening'),
+      muted: this.rolePlayer.isMuted(),
+      volume: this.config.openingMusic.volume,
+    };
+  }
+
+  isEndingAudioHintVisible(): boolean {
+    return this.stage === 'ENDING' && !this.endingClosed && this.rolePlayer.isBlockedFor('ending');
+  }
+
+  getImageUrlFor(id: string | null): string | null {
+    if (!id) return null;
+    return this.imageUrls.get(id) || null;
+  }
+
+  getOpeningHtmlUrl(): string | null {
+    const id = this.config.openingHtmlId;
+    if (!id) return null;
+    return this.htmlUrls.get(id) || null;
+  }
+
+  getPreviewRole(): RoleName | null {
+    return this.previewRole;
+  }
+
+  getSnapshot(): PlayerSnapshot {
+    const snap = this.player.getSnapshot();
+    if (this.stage === 'PLAYING' && this.currentProgramId) {
+      snap.hasPrev = !!this.getAdjacent(this.currentProgramId, -1);
+      snap.hasNext = !!this.getAdjacent(this.currentProgramId, 1);
+    }
+    return snap;
+  }
+
+  // ================================================================ AppApi：阶段与播放控制
+
+  triggerImport(): void {
+    if (this.importing) return;
+    try { this.folderInput.click(); } catch (err) { this.toast('无法打开文件夹选择框：' + errMessage(err), 'error'); }
+  }
+
+  startShow(): void {
+    if (this.stage !== 'OPENING' || !this.programs.length) return;
+    this.playToken++;
+    this.stage = 'INTERLUDE';
+    this.currentProgramId = null;
+    this.endingClosed = false;
+    this.lastEscAt = 0;
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    // 开场音乐淡出 → 过场音乐以配置的低音量循环（RolePlayer.setRole 内部先淡出旧曲目）
+    this.syncRoleForStage();
+  }
+
+  async playProgram(id: string, opts: { resumeTime?: number; audioOnly?: boolean } = {}): Promise<void> {
+    const program = this.getProgram(id);
+    if (!program || !this.programs.length) return;
+    if (program.type === 'web' && program.openMode === 'window') {
+      this.openExternalProgram(program);
+      return;
+    }
+    if (this.previewRole) this.abortPreview();
+    const token = ++this.playToken;
+    this.currentProgramId = program.id;
+    this.stage = 'PLAYING';
+    this.endingClosed = false;
+    this.lastEscAt = 0;
+    if (opts.audioOnly !== undefined) this.audioOnly = !!opts.audioOnly;
+
+    // 先展示加载态并清理上一个节目（ProgramPlayer.prepareLoading 内部会 pause / 清空 src / revokeObjectURL）
+    this.player.prepareLoading(program);
+    this.persistStateNow({ currentTime: opts.resumeTime || 0 });
+    this.stageView.render();
+    this.programList.render();
+
+    // 下一个节目开始前：过场/开场音乐淡出并停止（约 0.55 秒，期间允许短暂淡出重叠）
+    await this.rolePlayer.fadeOutAndStop(550);
+    if (token !== this.playToken) return;
+
+    try {
+      await this.player.start(program, {
+        startTime: opts.resumeTime || 0,
+        autoplay: true,
+        audioOnly: program.type === 'video' ? this.audioOnly : false,
+        useMSE: this.config.useMSE,
+        outputId: this.config.audioOutputId,
+      });
+    } catch (err) {
+      // ProgramPlayer 内部已把错误转成 error 状态；这里只记录日志
+      console.error(err);
+    }
+  }
+
+  prevProgram(): void {
+    if (this.stage !== 'PLAYING' || !this.currentProgramId) return;
+    const prev = this.getAdjacent(this.currentProgramId, -1);
+    if (prev) void this.playProgram(prev.id);
+  }
+
+  nextProgram(): void {
+    if (this.stage !== 'PLAYING' || !this.currentProgramId) return;
+    const next = this.getAdjacent(this.currentProgramId, 1);
+    if (next) void this.playProgram(next.id);
+  }
+
+  stopCurrent(): void {
+    if (this.stage !== 'PLAYING') return;
+    this.enterInterlude();
+  }
+
+  retryCurrent(): void {
+    const program = this.getCurrentProgram();
+    if (this.stage === 'PLAYING' && program) {
+      void this.playProgram(program.id, { audioOnly: this.audioOnly });
+    }
+  }
+
+  togglePlay(): void {
+    void this.togglePlayInternal();
+  }
+
+  private async togglePlayInternal(): Promise<void> {
+    const snap = this.player.getSnapshot();
+    if (this.stage !== 'PLAYING' || (snap.kind !== 'audio' && snap.kind !== 'video')) return;
+    await this.player.togglePlay();
+    if (this.stage === 'PLAYING') this.persistStateThrottled(0);
+  }
+
+  seekTo(time: number): void {
+    if (this.stage !== 'PLAYING') return;
+    const ok = this.player.seek(time);
+    if (!ok && this.getSnapshot().seekLimited) {
+      const now = Date.now();
+      if (now - this.lastSeekToastAt > 2000) {
+        this.lastSeekToastAt = now;
+        this.toast('流式播放中只支持拖到已缓冲的区间；播过并清理的片段无法回拖。', 'info', 2600);
+      }
+    } else if (ok) {
+      this.persistStateThrottled(300);
+    }
+  }
+
+  toggleMute(): void {
+    const snap = this.player.getSnapshot();
+    if (this.stage !== 'PLAYING' || (snap.kind !== 'audio' && snap.kind !== 'video')) return;
+    this.player.toggleMute();
+  }
+
+  setVolume(volume: number): void {
+    const snap = this.player.getSnapshot();
+    if (this.stage !== 'PLAYING' || (snap.kind !== 'audio' && snap.kind !== 'video')) return;
+    this.player.setVolume(clamp(volume, 0, 1));
+  }
+
+  toggleAudioOnly(): void {
+    const program = this.getCurrentProgram();
+    const snap = this.player.getSnapshot();
+    if (this.stage !== 'PLAYING' || !program || program.type !== 'video' || snap.loading || snap.error) return;
+    this.audioOnly = !this.audioOnly;
+    this.player.setAudioOnly(this.audioOnly);
+    this.persistStateNow();
+    this.stageView.render();
+  }
+
+  async requestEndShow(): Promise<void> {
+    if (this.endConfirming || !this.programs.length || this.stage === 'ENDING') return;
+    this.endConfirming = true;
+    try {
+      const ok = await confirmDialog({
+        title: '结束晚会？',
+        message: this.stage === 'PLAYING'
+          ? '当前节目将立即停止并释放，随后循环播放结束音乐并全屏显示结束屏。'
+          : '将循环播放结束音乐并全屏显示结束屏。',
+        confirmText: '确认结束',
+        cancelText: '继续演出',
+        danger: true,
+      });
+      if (!ok) return;
+      // 等待确认框期间状态可能已变化，这里重新读取，避免重复进入结束屏
+      if (!this.programs.length || this.getStage() === 'ENDING') return;
+      this.enterEnding();
+    } finally {
+      this.endConfirming = false;
+    }
+  }
+
+  returnFromEnding(): void {
+    if (this.stage !== 'ENDING') return;
+    if (this.previewRole) this.abortPreview();
+    this.endingClosed = false;
+    this.stage = 'INTERLUDE';
+    this.currentProgramId = null;
+    this.lastEscAt = 0;
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    this.syncRoleForStage();
+  }
+
+  closeEnding(): void {
+    if (this.stage !== 'ENDING') return;
+    if (this.previewRole) this.abortPreview();
+    this.endingClosed = true;
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    // 停止结束音乐并回到黑屏静音
+    this.syncRoleForStage();
+  }
+
+  reopenEnding(): void {
+    if (this.stage !== 'ENDING' || !this.endingClosed) return;
+    this.endingClosed = false;
+    this.persistStateNow({ currentTime: 0 });
+    this.syncOverlayAssets();
+    this.renderAll();
+    this.syncRoleForStage();
+  }
+
+  private enterInterlude(): void {
+    this.playToken++;
+    this.currentProgramId = null;
+    this.stage = 'INTERLUDE';
+    this.endingClosed = false;
+    this.player.release();
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    // 节目结束 / 手动停止 / 点击开始后：恢复低音量过场音乐（总开关关闭则静音）
+    this.syncRoleForStage();
+  }
+
+  private enterEnding(): void {
+    if (this.previewRole) this.abortPreview();
+    this.playToken++;
+    this.currentProgramId = null;
+    this.stage = 'ENDING';
+    this.endingClosed = false;
+    this.lastEscAt = 0;
+    // 当前节目立即停止并释放全部资源
+    this.player.release();
+    this.persistStateNow({ currentTime: 0 });
+    this.syncOverlayAssets();
+    this.renderAll();
+    this.syncRoleForStage();
+  }
+
+  private handleEnded(programId: string): void {
+    if (this.stage !== 'PLAYING' || this.currentProgramId !== programId) return;
+    if (this.config.autoplayNext) {
+      const next = this.getAdjacent(programId, 1);
+      if (next) {
+        // 自动连播：不进入过场，直接播放列表中的下一个可播放节目
+        void this.playProgram(next.id);
+        return;
+      }
+    }
+    this.enterInterlude();
+  }
+
+  private openExternalProgram(program: Program): void {
+    const url = program.url || program.relativePath;
+    let win: Window | null = null;
+    try {
+      win = window.open(url, '_blank');
+    } catch (err) {
+      win = null;
+    }
+    if (win) {
+      try { win.opener = null; } catch (err) { /* ignore */ }
+      this.toast(`已在新窗口打开：${program.name}`, 'info', 2400);
+    } else {
+      this.toast('浏览器拦截了新窗口，请允许本站弹出窗口后再次点击该节目。', 'warn');
+    }
+  }
+
+  // ================================================================ AppApi：角色音乐与试听
+
+  updateRole(role: RoleName, patch: Partial<RoleTrackConfig>): void {
+    if (!this.initialized) return;
+    if (this.previewRole) this.abortPreview();
+    const key = ROLE_CONFIG_KEY[role];
+    const prev = this.config[key];
+    if (patch.programId !== undefined && patch.programId !== null) {
+      const program = this.getProgram(patch.programId);
+      if (!program || !isMediaProgram(program)) return;
+    }
+    const next: RoleTrackConfig = {
+      programId: patch.programId !== undefined ? patch.programId : prev.programId,
+      loop: patch.loop !== undefined ? !!patch.loop : prev.loop,
+      volume: patch.volume !== undefined ? clamp(Math.round(patch.volume), 0, 100) : prev.volume,
+    };
+    this.config = { ...this.config, [key]: next } as FlowConfig;
+    this.saveConfigSoon();
+    if (patch.programId !== undefined) {
+      this.programList.render();
+      this.panels.refreshIfOpen();
+    }
+    // 若当前正在播放该角色，RolePlayer 会原地更新音量/循环，不重新加载
+    this.syncRoleForStage();
+    this.stageView.render();
+  }
+
+  toggleRoleMute(): void {
+    this.rolePlayer.toggleMuted();
+    this.stageView.render();
+  }
+
+  togglePreview(role: RoleName): void {
+    if (this.previewRole === role) {
+      this.abortPreview();
+      this.syncRoleForStage();
+      this.stageView.render();
+      return;
+    }
+    if (this.previewRole) this.abortPreview();
+    const program = this.getRoleProgram(role);
+    if (!program) {
+      this.toast('请先为该角色选择一首音乐', 'warn');
+      return;
+    }
+    const snap = this.player.getSnapshot();
+    if (this.stage === 'PLAYING' && snap.loading) {
+      this.toast('节目正在加载，请稍候再试听', 'info');
+      return;
+    }
+    if (this.stage === 'PLAYING' && (snap.kind === 'audio' || snap.kind === 'video') && !snap.paused && !snap.error) {
+      this.toast('节目正在播放，请先暂停或停止节目后再试听', 'info');
+      return;
+    }
+    this.previewRole = role;
+    this.panels.setPreviewRole(role);
+    this.stageView.render();
+    const cfg = getRoleConfig(this.config, role);
+    void this.rolePlayer.startPreview(program, cfg.volume, () => this.handlePreviewEnded());
+  }
+
+  private handlePreviewEnded = (): void => {
+    if (!this.previewRole) return;
+    this.previewRole = null;
+    this.panels.setPreviewRole(null);
+    this.syncRoleForStage();
+    this.stageView.render();
+  };
+
+  private abortPreview(): void {
+    if (!this.previewRole) return;
+    this.previewRole = null;
+    this.panels.setPreviewRole(null);
+    this.rolePlayer.stopPreview();
+  }
+
+  private syncRoleForStage(): void {
+    if (!this.initialized || this.previewRole) return;
+    let role: RoleName | null = null;
+    if (this.programs.length) {
+      if (this.stage === 'OPENING') role = 'opening';
+      else if (this.stage === 'INTERLUDE' && this.config.interludeEnabled) role = 'interlude';
+      else if (this.stage === 'ENDING' && !this.endingClosed) role = 'ending';
+    }
+    if (!role) {
+      void this.rolePlayer.setRole(null, null, null);
+      return;
+    }
+    const program = this.getRoleProgram(role);
+    if (!program) {
+      void this.rolePlayer.setRole(null, null, null);
+      return;
+    }
+    const cfg = getRoleConfig(this.config, role);
+    void this.rolePlayer.setRole(role, program, {
+      loop: cfg.loop,
+      volume: cfg.volume,
+      outputId: this.config.audioOutputId,
+    });
+  }
+
+  // ================================================================ AppApi：配置与音频输出
+
+  updateConfig(patch: Partial<FlowConfig>): void {
+    if (!this.initialized) return;
+    this.config = { ...this.config, ...patch };
+    this.saveConfigSoon();
+    this.syncOverlayAssets();
+    if (Object.prototype.hasOwnProperty.call(patch, 'interludeEnabled')) this.syncRoleForStage();
+    this.stageView.render();
+  }
+
+  async setAudioOutput(deviceId: string): Promise<void> {
+    const prev = this.config.audioOutputId;
+    this.config = { ...this.config, audioOutputId: deviceId };
+    this.saveConfigSoon();
+    try {
+      await this.player.setOutputDevice(deviceId);
+    } catch (err) {
+      // 节目播放器切换失败：回滚配置并抛给面板提示
+      this.config = { ...this.config, audioOutputId: prev };
+      this.saveConfigSoon();
+      this.stageView.render();
+      throw err;
+    }
+    try {
+      await this.rolePlayer.setOutputDevice(deviceId);
+    } catch (err) {
+      this.toast('角色音乐切换输出设备失败：' + errMessage(err), 'warn');
+    }
+    this.toast(deviceId ? '已切换音频输出设备' : '已恢复系统默认输出', 'info', 2400);
+    this.stageView.render();
+  }
+
+  // ================================================================ AppApi：节目管理
+
+  moveProgram(id: string, dir: -1 | 1): void {
+    const program = this.getProgram(id);
+    if (!program || !this.canMoveProgram(id, dir)) return;
+    const members = this.programs.filter((p) => p.group === program.group);
+    const idx = members.findIndex((p) => p.id === id);
+    const other = members[idx + dir];
+    if (!other) return;
+    const tmp = program.order;
+    program.order = other.order;
+    other.order = tmp;
+    this.sortPrograms();
+    this.renderAll();
+    repo.putPrograms([program, other]).catch((err) => this.toast('保存排序失败：' + errMessage(err), 'warn'));
+    this.panels.refreshIfOpen();
+  }
+
+  async renameProgram(id: string): Promise<void> {
+    const program = this.getProgram(id);
+    if (!program) return;
+    const value = await promptDialog({
+      title: '重命名节目',
+      label: '节目名称',
+      value: program.name,
+      placeholder: '输入新的节目名称',
+      confirmText: '保存',
+      maxLength: 80,
+    });
+    if (value === null) return;
+    const name = value.trim();
+    if (!name) {
+      this.toast('名称不能为空', 'warn');
+      return;
+    }
+    if (name === program.name) return;
+    const updated: Program = { ...program, name };
+    try {
+      await repo.putProgram(updated);
+    } catch (err) {
+      this.toast('重命名失败：' + errMessage(err), 'error');
+      return;
+    }
+    program.name = name; // programMap 与 programs 持有同一对象引用
+    this.renderAll();
+    this.panels.refreshIfOpen();
+    this.toast(`已重命名为「${name}」`, 'success', 2200);
+  }
+
+  async addWebProgram(): Promise<void> {
+    const result = await openWebDialog({});
+    if (!result) return;
+    const wasEmpty = this.programs.length === 0;
+    const program: Program = {
+      id: this.makeProgramId(),
+      name: result.name,
+      type: 'web',
+      ext: '',
+      relativePath: result.url,
+      group: '手动添加',
+      size: 0,
+      order: this.maxOrder() + 1,
+      addedAt: Date.now(),
+      url: result.url,
+      openMode: result.openMode,
+    };
+    try {
+      await repo.putProgram(program);
+    } catch (err) {
+      this.toast('保存网页节目失败：' + errMessage(err), 'error');
+      return;
+    }
+    this.programs.push(program);
+    this.sortPrograms();
+    this.rebuildCaches();
+    if (wasEmpty) {
+      this.stage = 'OPENING';
+      this.currentProgramId = null;
+      this.endingClosed = false;
+      this.persistStateNow({ currentTime: 0 });
+      this.renderAll();
+      this.syncOverlayAssets();
+      this.syncRoleForStage();
+    } else {
+      this.renderAll();
+      this.panels.refreshIfOpen();
+      this.syncRoleForStage();
+    }
+    this.toast(`已添加网页节目「${program.name}」`, 'success');
+  }
+
+  async editWebProgram(id: string): Promise<void> {
+    const program = this.getProgram(id);
+    if (!program || program.type !== 'web') return;
+    const oldUrl = program.url || program.relativePath;
+    const result = await openWebDialog({
+      title: '编辑网页节目',
+      isEdit: true,
+      initial: { name: program.name, url: oldUrl, openMode: program.openMode || 'iframe' },
+    });
+    if (!result) return;
+    const urlOrModeChanged = result.url !== oldUrl || result.openMode !== program.openMode;
+    const active = this.stage === 'PLAYING' && this.currentProgramId === id;
+    const updated: Program = { ...program, name: result.name, url: result.url, openMode: result.openMode };
+    if (program.relativePath === oldUrl) updated.relativePath = result.url;
+    try {
+      await repo.putProgram(updated);
+    } catch (err) {
+      this.toast('保存网页节目失败：' + errMessage(err), 'error');
+      return;
+    }
+    program.name = updated.name;
+    program.url = updated.url;
+    program.openMode = updated.openMode;
+    program.relativePath = updated.relativePath;
+    if (active && urlOrModeChanged) {
+      this.enterInterlude();
+    } else {
+      this.renderAll();
+      this.syncRoleForStage();
+    }
+    this.panels.refreshIfOpen();
+    this.toast('已更新网页节目', 'success', 2400);
+  }
+
+  async deleteProgram(id: string): Promise<void> {
+    const program = this.getProgram(id);
+    if (!program) return;
+    const sizeNote = program.size > 0 ? `\n将同时释放约 ${formatBytes(program.size)} 的本地缓存。` : '';
+    const ok = await confirmDialog({
+      title: '删除节目',
+      message: `确定删除「${program.name}」吗？节目将从列表移除，其本地缓存也会一并清除。${sizeNote}`,
+      confirmText: '删除',
+      cancelText: '取消',
+      danger: true,
+    });
+    if (!ok) return;
+    await this.performDelete(id);
+  }
+
+  private async performDelete(id: string): Promise<void> {
+    const program = this.getProgram(id);
+    if (!program) return;
+    if (this.previewRole) this.abortPreview();
+    try {
+      await repo.deleteProgramWithChunks(id);
+    } catch (err) {
+      this.toast('删除失败：' + errMessage(err), 'error');
+      return;
+    }
+    const wasCurrent = this.currentProgramId === id;
+    this.programs = this.programs.filter((p) => p.id !== id);
+    this.programMap.delete(id);
+    this.supportMap.delete(id);
+    this.invalidateOrder();
+    this.revokeAssetFor(id);
+
+    // 清理流程配置中对该节目的引用；被删除的角色音乐自动置空
+    let configChanged = false;
+    for (let i = 0; i < ROLE_ORDER.length; i++) {
+      const key = ROLE_CONFIG_KEY[ROLE_ORDER[i]];
+      if (this.config[key].programId === id) {
+        this.config = { ...this.config, [key]: { ...this.config[key], programId: null } } as FlowConfig;
+        configChanged = true;
+      }
+    }
+    if (this.config.openingBgImageId === id) {
+      this.config = { ...this.config, openingBgImageId: null };
+      configChanged = true;
+    }
+    if (this.config.endingBgImageId === id) {
+      this.config = { ...this.config, endingBgImageId: null };
+      configChanged = true;
+    }
+    if (this.config.openingHtmlId === id) {
+      this.config = { ...this.config, openingHtmlId: null };
+      configChanged = true;
+    }
+    if (configChanged) this.saveConfigSoon();
+    this.syncOverlayAssets();
+
+    if (!this.programs.length) {
+      this.goOnboarding();
+    } else if (wasCurrent && this.stage === 'PLAYING') {
+      this.enterInterlude();
+    } else {
+      this.renderAll();
+      this.syncRoleForStage();
+      this.persistStateNow({ currentTime: 0 });
+    }
+    this.panels.refreshIfOpen();
+    if (configChanged) {
+      this.toast('已同时清空引用该节目的角色音乐 / 背景配置', 'info', 3200);
+    }
+  }
+
+  async clearAll(): Promise<void> {
+    const ok = await confirmDialog({
+      title: '清空全部缓存？',
+      message: '将删除所有节目及其缓存，并把开场 / 过场 / 结束音乐、开场屏与结束屏配置恢复为默认值，回到初始导入状态。\n此操作无法撤销。',
+      confirmText: '确认清空',
+      cancelText: '取消',
+      danger: true,
+    });
+    if (!ok) return;
+
+    this.clearing = true;
+    if (this.saveConfigTimer !== null) {
+      window.clearTimeout(this.saveConfigTimer);
+      this.saveConfigTimer = null;
+    }
+    this.playToken++;
+    if (this.previewRole) {
+      this.previewRole = null;
+      this.rolePlayer.stopPreview();
+    }
+    this.player.release();
+    await this.rolePlayer.fadeOutAndStop(0);
+    this.revokeAllAssets();
+    try {
+      await repo.clearAllData();
+    } catch (err) {
+      this.clearing = false;
+      this.toast('清空失败：' + errMessage(err), 'error');
+      return;
+    }
+
+    this.programs = [];
+    this.programMap.clear();
+    this.supportMap.clear();
+    this.invalidateOrder();
+    this.config = createDefaultFlowConfig();
+    this.stage = 'OPENING';
+    this.currentProgramId = null;
+    this.endingClosed = false;
+    this.audioOnly = false;
+    this.state = createDefaultState();
+    this.lastEscAt = 0;
+    this.clearing = false;
+
+    this.panels.close(); // 关闭抽屉并刷新界面
+    this.renderAll();
+    this.toast('缓存与流程配置已全部清空，已回到初始导入状态。', 'success', 3800);
+  }
+
+  private goOnboarding(): void {
+    this.playToken++;
+    this.currentProgramId = null;
+    this.stage = 'OPENING';
+    this.endingClosed = false;
+    this.audioOnly = false;
+    this.player.release();
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    this.syncRoleForStage();
+  }
+
+  // ================================================================ AppApi：面板 / 窗口
+
+  openPanel(name: PanelName): void {
+    this.panels.open(name);
+  }
+
+  closeDrawer(): void {
+    this.panels.close();
+  }
+
+  onPanelClosed(): void {
+    if (!this.initialized) return;
+    if (this.previewRole) this.abortPreview();
+    this.syncRoleForStage();
+    this.stageView.render();
+  }
+
+  toggleSidebar(): void {
+    this.sidebarHidden = !this.sidebarHidden;
+    this.stageView.render();
+  }
+
+  toggleFullscreen(): void {
+    const doc = document as any;
+    const appEl = document.getElementById('app');
+    const isFs = !!(doc.fullscreenElement || doc.webkitFullscreenElement);
+    if (isFs) {
+      const exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+      if (!exit) {
+        this.toast('当前浏览器不支持退出全屏 API，请按 Esc。', 'warn');
+        return;
+      }
+      try {
+        const ret = exit.call(document);
+        if (ret && typeof ret.catch === 'function') ret.catch(() => { /* ignore */ });
+      } catch (err) {
+        this.toast('退出全屏失败，请按 Esc。', 'warn');
+      }
+      return;
+    }
+    if (!appEl) return;
+    const request = (appEl as any).requestFullscreen || (appEl as any).webkitRequestFullscreen;
+    if (typeof request !== 'function') {
+      this.toast('当前浏览器不支持全屏显示（Fullscreen API 不可用）。', 'warn');
+      return;
+    }
+    try {
+      const ret = request.call(appEl);
+      if (ret && typeof ret.catch === 'function') {
+        ret.catch(() => this.toast('进入全屏失败，可能被浏览器或页面权限限制。', 'warn'));
+      }
+    } catch (err) {
+      this.toast('进入全屏失败，可能被浏览器限制。', 'warn');
+    }
+  }
+
+  toast(message: string, kind: 'info' | 'success' | 'warn' | 'error' = 'info', durationMs?: number): void {
+    toast(message, kind, durationMs);
+  }
+
+  // ================================================================ 导入
+
+  private async handleImportFiles(files: File[]): Promise<void> {
+    if (this.importing || this.clearing) return;
+    if (!files.length) return;
+    this.importing = true;
+    try {
+      // 第一遍：仅扫描文件名/大小与 .url 文本
+      const scan = await scanFolderFiles(files);
+      if (!scan.items.length) {
+        this.toast('没有找到可导入的文件。支持音频、视频、HTML、图片与 .url 快捷方式。', 'warn', 5600);
+        return;
+      }
+
+      // 空间检查：navigator.storage.estimate() 可用时，在导入前提示空间不足
+      const estimate = await repo.getStorageEstimate();
+      if (estimate && estimate.quota > 0) {
+        const free = Math.max(0, estimate.quota - estimate.usage);
+        const margin = 16 * 1024 * 1024;
+        if (free < scan.totalBytes + margin) {
+          const ok = await confirmDialog({
+            title: '存储空间可能不足',
+            message: `本次要导入的内容约 ${formatBytes(scan.totalBytes)}，而浏览器当前可用空间约 ${formatBytes(free)}（配额 ${formatBytes(estimate.quota)}，已使用 ${formatBytes(estimate.usage)}）。\n继续导入可能因空间不足而失败，是否仍要继续？`,
+            confirmText: '仍然导入',
+            cancelText: '取消',
+            danger: true,
+          });
+          if (!ok) return;
+        }
+      }
+
+      const hadPrograms = this.programs.length > 0;
+      const startOrder = this.maxOrder() + 1;
+      this.importCancel = false;
+      this.prepareImportOverlay(scan.items.length);
+
+      let result: ImportResult;
+      try {
+        result = await importItems(scan.items, {
+          startOrder,
+          onProgress: (p) => this.updateImportOverlay(p),
+          isCancelled: () => this.importCancel,
+        });
+      } catch (err) {
+        this.hideImportOverlay();
+        this.toast('导入失败：' + errMessage(err), 'error', 7000);
+        return;
+      } finally {
+        this.hideImportOverlay();
+      }
+
+      if (result.cancelled) {
+        this.toast('已取消导入，本次已写入的分片与节目已全部回滚。', 'info', 3600);
+        return;
+      }
+      if (!result.programs.length) {
+        this.toast('没有导入任何节目。', 'warn');
+        return;
+      }
+
+      this.programs.push(...result.programs);
+      this.sortPrograms();
+      this.rebuildCaches();
+
+      // 角色音乐自动识别：仅填充当前为空的角色，不覆盖用户已有配置
+      const autoRoles: string[] = [];
+      for (let i = 0; i < result.programs.length; i++) {
+        const p = result.programs[i];
+        if (!isMediaProgram(p)) continue;
+        const role = detectRoleFromPath(p.relativePath);
+        if (!role) continue;
+        const key = ROLE_CONFIG_KEY[role];
+        if (this.config[key].programId) continue;
+        this.config = { ...this.config, [key]: { ...this.config[key], programId: p.id } } as FlowConfig;
+        autoRoles.push(`${ROLE_LABEL[role]}《${p.name}》`);
+      }
+      if (autoRoles.length) this.saveConfigSoon();
+
+      if (!hadPrograms) {
+        this.stage = 'OPENING';
+        this.currentProgramId = null;
+        this.endingClosed = false;
+        this.audioOnly = false;
+        this.persistStateNow({ currentTime: 0 });
+        this.renderAll();
+        this.syncOverlayAssets();
+        this.syncRoleForStage();
+      } else {
+        this.renderAll();
+        this.panels.refreshIfOpen();
+        if (this.stage !== 'PLAYING') this.syncRoleForStage();
+      }
+
+      if (scan.ignored > 0) {
+        this.toast(`已忽略 ${scan.ignored} 个不支持的文件（或无效的 .url 快捷方式）。`, 'info', 3600);
+      }
+      if (autoRoles.length) {
+        this.toast('已自动识别角色音乐：' + autoRoles.join('、') + '。可在「流程设置」中修改。', 'success', 5200);
+      }
+      const importedBytes = result.programs.reduce((sum, p) => sum + p.size, 0);
+      this.toast(`导入完成：${result.programs.length} 个节目，共 ${formatBytes(importedBytes)}。`, 'success', 3600);
+    } catch (err) {
+      console.error(err);
+      this.toast('导入失败：' + errMessage(err), 'error', 7000);
+    } finally {
+      this.importing = false;
+    }
+  }
+
+  private prepareImportOverlay(total: number): void {
+    this.importFileEl.textContent = '准备写入…';
+    this.importCountEl.textContent = `已完成 0 / ${total}`;
+    this.importBytesEl.textContent = '正在统计…';
+    this.importBarFill.style.width = '0%';
+    this.importCancelBtn.disabled = false;
+    this.importCancelBtn.textContent = '取消导入';
+    this.importOverlay.classList.remove('is-hidden');
+    this.importOverlay.setAttribute('aria-hidden', 'false');
+    try { this.importCancelBtn.focus(); } catch (err) { /* ignore */ }
+  }
+
+  private updateImportOverlay(p: ImportProgress): void {
+    this.importFileEl.textContent = p.currentName || '准备写入…';
+    this.importCountEl.textContent = `已完成 ${p.done} / ${p.total}`;
+    this.importBytesEl.textContent = `${formatBytes(p.bytesDone)} / ${formatBytes(p.bytesTotal)}`;
+    let percent = 0;
+    if (p.bytesTotal > 0) percent = Math.round((p.bytesDone / p.bytesTotal) * 100);
+    else if (p.total > 0) percent = Math.round((p.done / p.total) * 100);
+    percent = Math.max(0, Math.min(100, percent));
+    this.importBarFill.style.width = percent + '%';
+  }
+
+  private hideImportOverlay(): void {
+    this.importOverlay.classList.add('is-hidden');
+    this.importOverlay.setAttribute('aria-hidden', 'true');
+  }
+
+  // ================================================================ 覆盖层素材（图片 / HTML）按需加载
+
+  private syncOverlayAssets(): void {
+    if (!this.initialized) return;
+    const cfg = this.config;
+    const wantedImages = new Set<string>();
+    const wantedHtml = new Set<string>();
+    if (cfg.openingHtmlId) {
+      const p = this.getProgram(cfg.openingHtmlId);
+      if (p && p.type === 'html') wantedHtml.add(p.id);
+    }
+    if (cfg.openingBgImageId) {
+      const p = this.getProgram(cfg.openingBgImageId);
+      if (p && p.type === 'image') wantedImages.add(p.id);
+    }
+    if (cfg.endingBgImageId) {
+      const p = this.getProgram(cfg.endingBgImageId);
+      if (p && p.type === 'image') wantedImages.add(p.id);
+    }
+    // 回收不再需要的 objectURL，避免切换背景多次后内存累积
+    this.imageUrls.forEach((url, id) => {
+      if (!wantedImages.has(id)) {
+        try { URL.revokeObjectURL(url); } catch (err) { /* ignore */ }
+        this.imageUrls.delete(id);
+      }
+    });
+    this.htmlUrls.forEach((url, id) => {
+      if (!wantedHtml.has(id)) {
+        try { URL.revokeObjectURL(url); } catch (err) { /* ignore */ }
+        this.htmlUrls.delete(id);
+      }
+    });
+    wantedImages.forEach((id) => this.ensureOverlayAsset(id, 'image'));
+    wantedHtml.forEach((id) => this.ensureOverlayAsset(id, 'html'));
+  }
+
+  private ensureOverlayAsset(id: string, kind: 'image' | 'html'): void {
+    const urls = kind === 'image' ? this.imageUrls : this.htmlUrls;
+    const loading = kind === 'image' ? this.imageLoading : this.htmlLoading;
+    if (urls.has(id) || loading.has(id)) return;
+    const program = this.getProgram(id);
+    if (!program) return;
+    const epoch = this.assetEpoch;
+    const task: Promise<void> = assembleBlobFromChunks(program).then(
+      (blob) => {
+        loading.delete(id);
+        if (epoch !== this.assetEpoch || !this.getProgram(id)) return;
+        const stillNeeded = (kind === 'html' && this.config.openingHtmlId === id)
+          || (kind === 'image' && (this.config.openingBgImageId === id || this.config.endingBgImageId === id));
+        if (!stillNeeded) return;
+        const url = URL.createObjectURL(blob);
+        urls.set(id, url);
+        this.stageView.render();
+      },
+      (err) => {
+        loading.delete(id);
+        if (epoch !== this.assetEpoch) return;
+        this.toast(`${kind === 'image' ? '背景图片' : '开场 HTML'}「${program.name}」加载失败：${errMessage(err)}`, 'warn', 5600);
+        if (kind === 'html') {
+          if (this.config.openingHtmlId === id) {
+            this.config = { ...this.config, openingHtmlId: null };
+            this.saveConfigSoon();
+          }
+        } else {
+          let changed = false;
+          if (this.config.openingBgImageId === id) { this.config = { ...this.config, openingBgImageId: null }; changed = true; }
+          if (this.config.endingBgImageId === id) { this.config = { ...this.config, endingBgImageId: null }; changed = true; }
+          if (changed) this.saveConfigSoon();
+        }
+        this.stageView.render();
+      }
+    );
+    loading.set(id, task);
+  }
+
+  private revokeAssetFor(id: string): void {
+    const img = this.imageUrls.get(id);
+    if (img) {
+      try { URL.revokeObjectURL(img); } catch (err) { /* ignore */ }
+      this.imageUrls.delete(id);
+    }
+    const html = this.htmlUrls.get(id);
+    if (html) {
+      try { URL.revokeObjectURL(html); } catch (err) { /* ignore */ }
+      this.htmlUrls.delete(id);
+    }
+    this.imageLoading.delete(id);
+    this.htmlLoading.delete(id);
+  }
+
+  private revokeAllAssets(): void {
+    this.assetEpoch++;
+    this.imageUrls.forEach((url) => { try { URL.revokeObjectURL(url); } catch (err) { /* ignore */ } });
+    this.imageUrls.clear();
+    this.htmlUrls.forEach((url) => { try { URL.revokeObjectURL(url); } catch (err) { /* ignore */ } });
+    this.htmlUrls.clear();
+    this.imageLoading.clear();
+    this.htmlLoading.clear();
+  }
+
+  // ================================================================ 播放器 / 角色音乐回调
+
+  private handlePlayerState(): void {
+    if (!this.initialized) return;
+    this.stageView.render();
+    const snap = this.player.getSnapshot();
+    if (this.stage === 'PLAYING' && !snap.loading && !snap.error) this.persistStateThrottled(800);
+    if (this.stage === 'PLAYING' && snap.blocked) {
+      this.stageView.updatePlaybackUi();
+    }
+  }
+
+  private handlePlayerTick(): void {
+    if (!this.initialized) return;
+    this.stageView.updatePlaybackUi();
+    if (this.stage === 'PLAYING') this.persistStateThrottled(900);
+  }
+
+  private handlePlayerError(message: string): void {
+    this.toast(message, 'error', 7000);
+  }
+
+  private readonly onUserGesture = (): void => {
+    if (!this.initialized) return;
+    if (this.rolePlayer.isBlocked()) {
+      void this.rolePlayer.retryBlocked();
+    }
+    if (this.player.getSnapshot().blocked) {
+      void this.player.retryIfBlocked();
+    }
+  };
+
+  // ================================================================ 键盘快捷键
+
+  private readonly handleKeyDown = (ev: KeyboardEvent): void => {
+    if (!this.initialized) return;
+    if (isModalOpen()) return;
+
+    if (this.panels.isOpen()) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.panels.close();
+      }
+      return;
+    }
+
+    const target = ev.target;
+    const tag = target instanceof Element ? target.tagName : '';
+    const typing = isTypingTarget(target) || tag === 'SELECT';
+
+    if (ev.key === 'Escape') {
+      // 文本输入中按 Esc 不触发结束晚会（避免误触）
+      if (typing) return;
+      const now = Date.now();
+      if (now - this.lastEscAt <= 1500) {
+        this.lastEscAt = 0;
+        ev.preventDefault();
+        void this.requestEndShow();
+      } else {
+        this.lastEscAt = now;
+        this.toast('再按一次 Esc 结束晚会（或按 Ctrl+E）', 'info', 1900);
+      }
+      return;
+    }
+
+    if (typing) return;
+
+    // Ctrl+E / ⌘+E：结束晚会
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === 'e' || ev.key === 'E')) {
+      ev.preventDefault();
+      void this.requestEndShow();
+      return;
+    }
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+
+    const onButtonOrLink = target instanceof Element ? !!target.closest('button, a') : false;
+
+    if (ev.key === ' ' || ev.code === 'Space' || ev.key === 'Spacebar') {
+      if (onButtonOrLink) return; // 键盘用户聚焦按钮时保留原生空格激活
+      if (this.stage === 'OPENING') {
+        ev.preventDefault();
+        this.startShow();
+      } else if (this.stage === 'PLAYING') {
+        ev.preventDefault();
+        this.togglePlay();
+      }
+      return;
+    }
+
+    if (ev.key === 'Enter') {
+      if (onButtonOrLink) return;
+      if (this.stage === 'OPENING') {
+        ev.preventDefault();
+        this.startShow();
+      }
+    }
+  };
+
+  // ================================================================ 持久化与数据辅助
+
+  private saveConfigSoon(): void {
+    if (!this.initialized || this.clearing) return;
+    if (this.saveConfigTimer !== null) window.clearTimeout(this.saveConfigTimer);
+    this.saveConfigTimer = window.setTimeout(() => {
+      this.saveConfigTimer = null;
+      this.saveConfigNow();
+    }, 250);
+  }
+
+  private saveConfigNow(): void {
+    if (this.saveConfigTimer !== null) {
+      window.clearTimeout(this.saveConfigTimer);
+      this.saveConfigTimer = null;
+    }
+    if (this.clearing) return;
+    repo.saveMeta('flowConfig', this.config).catch((err) => {
+      console.warn('保存流程配置失败', err);
+    });
+  }
+
+  private persistStateNow(overrides?: { currentTime?: number }): void {
+    if (!this.initialized || this.clearing) return;
+    const snap = this.player.getSnapshot();
+    const mediaActive = this.stage === 'PLAYING'
+      && !!this.currentProgramId
+      && snap.programId === this.currentProgramId
+      && (snap.kind === 'audio' || snap.kind === 'video')
+      && !snap.loading && !snap.error;
+    let currentTime = 0;
+    if (overrides && overrides.currentTime !== undefined) currentTime = overrides.currentTime;
+    else if (mediaActive) currentTime = snap.currentTime || 0;
+    this.state = {
+      stage: this.stage,
+      currentProgramId: this.stage === 'PLAYING' ? this.currentProgramId : null,
+      currentTime,
+      endingClosed: this.stage === 'ENDING' ? this.endingClosed : false,
+      audioOnly: this.audioOnly,
+    };
+    this.lastStateSaveAt = Date.now();
+    repo.saveMeta('appState', this.state).catch(() => { /* 忽略持久化失败 */ });
+  }
+
+  private persistStateThrottled(minIntervalMs: number): void {
+    if (!this.initialized || this.clearing) return;
+    const now = Date.now();
+    if (now - this.lastStateSaveAt < minIntervalMs) return;
+    this.persistStateNow();
+  }
+
+  private flushPersistence(): void {
+    if (!this.initialized || this.clearing) return;
+    this.saveConfigNow();
+    this.persistStateNow();
+  }
+
+  private sortPrograms(): void {
+    this.programs.sort((a, b) => a.order - b.order || a.addedAt - b.addedAt);
+    this.orderedCache = null;
+  }
+
+  private invalidateOrder(): void {
+    this.orderedCache = null;
+  }
+
+  private rebuildCaches(): void {
+    this.programMap.clear();
+    this.supportMap.clear();
+    for (let i = 0; i < this.programs.length; i++) {
+      const p = this.programs[i];
+      this.programMap.set(p.id, p);
+      this.supportMap.set(p.id, detectSupport(p));
+    }
+    this.orderedCache = null;
+  }
+
+  private maxOrder(): number {
+    let max = 0;
+    for (let i = 0; i < this.programs.length; i++) {
+      if (this.programs[i].order > max) max = this.programs[i].order;
+    }
+    return max;
+  }
+
+  private makeProgramId(): string {
+    this.idSeq++;
+    return 'p_' + Date.now().toString(36) + '_' + this.idSeq.toString(36) + '_' + Math.floor(Math.random() * 0xffffff).toString(36);
+  }
+
+  /** 播放顺序中的前后可播放节目（跳过「跳转新窗口」类型的网页节目） */
+  private getAdjacent(id: string, dir: -1 | 1): Program | null {
+    const list = this.getOrderedPrograms().filter((p) => !(p.type === 'web' && p.openMode === 'window'));
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+    const target = idx + dir;
+    return target >= 0 && target < list.length ? list[target] : null;
+  }
+
+  private renderAll(): void {
+    if (!this.initialized) return;
+    this.stageView.render();
+    this.programList.render();
+  }
+
+  /** 兼容未使用的导入辅助引用（保持 tree-shaking 明确） */
+  static describeStage(stage: Stage): string {
+    const labels: Record<Stage, string> = { OPENING: '开场屏', PLAYING: '演出中', INTERLUDE: '过场', ENDING: '结束屏' };
+    return labels[stage];
+  }
+}
+
+const application = new StageApp();
+// 暴露实例便于调试与自动化验证（不影响正常使用）
+(window as any).__stageApp = application;
+void application.init().catch((err) => {
+  console.error(err);
+  toast('初始化失败：' + errMessage(err), 'error', 8000);
+});

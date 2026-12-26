@@ -1,0 +1,16 @@
+{
+  "name": "stage-player",
+  "version": "1.0.0",
+  "private": true,
+  "description": "文件夹驱动的舞台播放器：用于联欢会与晚会的节目播放、开场屏、过场与结束屏。",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node scripts/build.mjs",
+    "preview": "node scripts/serve.mjs"
+  },
+  "devDependencies": {
+    "rollup": "^2.79.2",
+    "typescript": "^5.4.5"
+  }
+}

@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0c12">
+  <title>舞台播放器 · 联欢晚会节目播放</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./assets/app.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- ============================ 侧边栏 ============================ -->
+    <aside id="sidebar" class="sidebar" aria-label="节目单与控制">
+      <header class="sidebar-head">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">◆</span>
+          <div class="brand-text">
+            <div class="brand-title">舞台播放器</div>
+            <div class="brand-sub">STAGE PLAYER</div>
+          </div>
+        </div>
+        <button id="btn-toggle-sidebar" class="icon-btn" type="button" title="收起节目单" aria-label="收起节目单">‹</button>
+      </header>
+
+      <div class="stage-row">
+        <span id="stage-pill" class="stage-pill">待导入</span>
+        <span class="stage-row-note" id="stage-note">本地缓存 · 离线可用</span>
+      </div>
+
+      <button id="btn-import" class="btn btn-primary btn-block btn-import" type="button">
+        <span class="btn-plus" aria-hidden="true">＋</span>导入文件夹
+      </button>
+      <input id="folder-input" class="visually-hidden-file" type="file" webkitdirectory directory multiple tabindex="-1" aria-hidden="true">
+
+      <div class="side-tools" role="group" aria-label="工具">
+        <button id="btn-flow" class="tool-btn" type="button">流程设置</button>
+        <button id="btn-settings" class="tool-btn" type="button">播放设置</button>
+        <button id="btn-cache" class="tool-btn" type="button">缓存管理</button>
+        <button id="btn-add-web" class="tool-btn" type="button">添加网页</button>
+      </div>
+
+      <div class="program-list-head">
+        <span class="program-list-title">节目单</span>
+        <span id="program-count" class="muted small">0 个节目</span>
+      </div>
+      <div id="program-list" class="program-list" aria-label="节目列表"></div>
+
+      <footer class="sidebar-foot">
+        <button id="btn-fullscreen-side" class="tool-btn tool-btn-wide" type="button">全屏显示</button>
+        <div class="shortcut-hint">空格 播放 / 暂停 · 开场屏 Enter / 空格开始</div>
+        <div class="shortcut-hint">Esc 连按两次 或 Ctrl+E：结束晚会</div>
+      </footer>
+    </aside>
+
+    <!-- ============================ 主舞台 ============================ -->
+    <main id="stage" class="stage" aria-label="播放区">
+      <!-- 空状态：引导导入 -->
+      <section id="onboarding" class="onboarding">
+        <div class="onboarding-kicker">STAGE PLAYER · 舞台播放器</div>
+        <h1 class="onboarding-title">把今晚的节目，<br>交给舞台。</h1>
+        <p class="onboarding-text">
+          选择一个文件夹，自动识别音频、视频、HTML、图片与网页快捷方式。<br>
+          内容保存在本机浏览器缓存中；开场、过场、结束与节目播放由一个清晰的状态机衔接。
+        </p>
+        <button id="btn-import-hero" class="btn btn-primary btn-hero" type="button">导入文件夹，开始筹备</button>
+        <p class="onboarding-note">音频 mp3 / wav / ogg / flac / m4a / aac · 视频 mp4 / webm / mov / mkv · HTML · 图片 · .url 快捷方式</p>
+        <div class="onboarding-steps">
+          <div class="onboarding-step"><span>01</span>导入文件夹，分片写入本地缓存</div>
+          <div class="onboarding-step"><span>02</span>在流程设置里确认开场 / 过场 / 结束音乐</div>
+          <div class="onboarding-step"><span>03</span>开场屏点击开始，进入节目单</div>
+        </div>
+      </section>
+
+      <!-- 过场画面 -->
+      <section id="interlude-screen" class="interlude-screen" aria-label="过场画面">
+        <div class="interlude-inner">
+          <div class="interlude-kicker">节 目 即 将 开 始</div>
+          <h1 id="interlude-title" class="interlude-title">XX 联欢会</h1>
+          <div class="ornament ornament-interlude" aria-hidden="true"><span></span><i>◆</i><span></span></div>
+          <p class="interlude-sub">请稍候片刻</p>
+          <div class="interlude-dots" aria-hidden="true">·　·　·</div>
+        </div>
+      </section>
+
+      <!-- 节目播放区 -->
+      <section id="player-surface" class="player-surface" aria-label="节目播放">
+        <video id="program-media" class="program-media" playsinline preload="auto"></video>
+
+        <!-- 音频节目 -->
+        <div id="audio-view" class="audio-view">
+          <div class="eyebrow" id="audio-eyebrow">正 在 播 放 · 音 频</div>
+          <h1 id="audio-title" class="audio-title">—</h1>
+          <div id="audio-path" class="audio-path"></div>
+          <div class="progress-row progress-row-audio">
+            <span id="audio-cur" class="time">00:00</span>
+            <input id="audio-seek" class="seek" type="range" min="0" max="100" value="0" step="0.01" aria-label="音频播放进度">
+            <span id="audio-dur" class="time">00:00</span>
+          </div>
+          <div class="transport">
+            <button id="audio-prev" class="ctrl-btn" type="button" title="上一曲" aria-label="上一曲">⏮</button>
+            <button id="audio-play" class="ctrl-btn ctrl-main" type="button" title="播放 / 暂停（空格）" aria-label="播放或暂停">▶</button>
+            <button id="audio-next" class="ctrl-btn" type="button" title="下一曲" aria-label="下一曲">⏭</button>
+            <button id="audio-stop" class="ctrl-btn ctrl-ghost" type="button" title="停止并返回过场" aria-label="停止并返回过场">■</button>
+          </div>
+          <div class="audio-volume-row">
+            <button id="audio-mute" class="chip-btn" type="button" title="静音 / 取消静音">静音</button>
+            <input id="audio-volume" class="vol" type="range" min="0" max="100" value="100" aria-label="节目音量">
+          </div>
+        </div>
+
+        <!-- 视频「仅播放音轨」模式 -->
+        <div id="video-audio-view" class="video-audio-view">
+          <div class="eyebrow">仅 播 放 音 轨</div>
+          <h1 id="video-audio-title" class="audio-title">—</h1>
+          <div id="video-audio-path" class="audio-path"></div>
+          <p class="video-audio-note">画面已隐藏，仅输出声音。可在底部控制条切回画面。</p>
+        </div>
+
+        <!-- 图片 -->
+        <div id="image-view" class="image-view">
+          <img id="program-image" alt="当前图片节目" draggable="false">
+        </div>
+
+        <!-- HTML / 网页 iframe -->
+        <div id="iframe-view" class="iframe-view">
+          <iframe id="program-frame" title="网页或 HTML 节目" allow="autoplay; fullscreen"></iframe>
+        </div>
+
+        <!-- 加载中 -->
+        <div id="loading-view" class="loading-view">
+          <div class="loading-mark" aria-hidden="true">◇</div>
+          <div id="loading-text" class="loading-text">正在加载节目…</div>
+          <div id="loading-sub" class="loading-sub"></div>
+        </div>
+
+        <!-- 播放错误 -->
+        <div id="error-view" class="error-view">
+          <div class="error-mark" aria-hidden="true">!</div>
+          <h2 class="error-title">节目无法播放</h2>
+          <p id="error-message" class="error-message"></p>
+          <div class="error-actions">
+            <button id="err-retry" class="btn btn-secondary" type="button">重试</button>
+            <button id="err-stop" class="btn btn-ghost" type="button">返回过场</button>
+          </div>
+        </div>
+
+        <!-- 自动播放被拦截后的继续提示 -->
+        <div id="click-continue" class="click-continue">
+          <div class="hint-pill">点击任意处继续播放</div>
+        </div>
+
+        <!-- 视频控制条 -->
+        <div id="video-controls" class="video-controls">
+          <div class="vc-progress-row">
+            <span id="video-cur" class="time">00:00</span>
+            <input id="video-seek" class="seek seek-slim" type="range" min="0" max="100" value="0" step="0.01" aria-label="视频播放进度">
+            <span id="video-dur" class="time">00:00</span>
+          </div>
+          <div class="vc-buttons">
+            <button id="video-prev" class="ctrl-btn ctrl-small" type="button" title="上一个节目" aria-label="上一个节目">⏮</button>
+            <button id="video-play" class="ctrl-btn ctrl-main ctrl-small" type="button" title="播放 / 暂停（空格）" aria-label="播放或暂停">▶</button>
+            <button id="video-next" class="ctrl-btn ctrl-small" type="button" title="下一个节目" aria-label="下一个节目">⏭</button>
+            <button id="video-stop" class="ctrl-btn ctrl-small ctrl-ghost" type="button" title="停止并返回过场" aria-label="停止并返回过场">■</button>
+            <div class="vc-spacer"></div>
+            <button id="video-audio-only" class="chip-btn" type="button" title="切换仅播放音轨" aria-pressed="false">仅播放音轨</button>
+            <button id="video-mute" class="chip-btn" type="button" title="静音 / 取消静音">静音</button>
+            <input id="video-volume" class="vol" type="range" min="0" max="100" value="100" aria-label="视频音量">
+            <button id="video-fullscreen" class="chip-btn" type="button" title="全屏 / 退出全屏">全屏</button>
+          </div>
+        </div>
+
+        <!-- 正在播放悬浮条：几秒无操作自动隐藏 -->
+        <div id="now-topbar" class="now-topbar" aria-live="polite">
+          <span id="topbar-type" class="type-badge">音频</span>
+          <span id="topbar-name" class="topbar-name"></span>
+          <span id="topbar-path" class="topbar-path"></span>
+        </div>
+      </section>
+
+      <!-- 结束屏关闭后的黑屏 -->
+      <section id="black-screen" class="black-screen" aria-label="黑屏">
+        <button id="btn-reopen-ending" class="black-hint" type="button">显示结束屏</button>
+      </section>
+
+      <!-- 侧栏收起后的展开按钮 -->
+      <button id="btn-show-sidebar" class="show-sidebar-btn" type="button" title="展开节目单">› 节目单</button>
+    </main>
+
+    <!-- ============================ 结束晚会按钮（常驻） ============================ -->
+    <button id="btn-end-show" class="end-show-btn" type="button" title="结束晚会（Esc 连按两次 / Ctrl+E）">
+      <span class="end-dot" aria-hidden="true"></span>结束晚会
+    </button>
+
+    <!-- ============================ 开场屏覆盖层 ============================ -->
+    <section id="opening-overlay" class="overlay opening-overlay is-hidden" aria-label="开场屏" aria-hidden="true">
+      <div id="opening-bg" class="overlay-bg"></div>
+      <div class="overlay-scrim"></div>
+      <iframe id="opening-html-frame" class="overlay-html-frame" title="开场屏自定义内容" sandbox="allow-scripts allow-forms allow-modals allow-popups" tabindex="-1"></iframe>
+
+      <div class="overlay-tools">
+        <button id="opening-tool-flow" class="overlay-tool" type="button">流程设置</button>
+        <button id="opening-tool-settings" class="overlay-tool" type="button">播放设置</button>
+        <button id="opening-tool-cache" class="overlay-tool" type="button">缓存管理</button>
+        <button id="opening-tool-fullscreen" class="overlay-tool" type="button">全屏</button>
+      </div>
+
+      <div id="opening-brand" class="overlay-brand">舞台播放器<span>STAGE PLAYER</span></div>
+
+      <div id="opening-content" class="overlay-content opening-content">
+        <div class="overlay-kicker">开 场</div>
+        <h1 id="opening-title" class="overlay-title">XX 联欢会</h1>
+        <div class="ornament" aria-hidden="true"><span></span><i>◆</i><span></span></div>
+        <p id="opening-subtitle" class="overlay-subtitle">欢迎各位</p>
+        <button id="btn-start-show" class="btn btn-primary btn-start" type="button">开始晚会</button>
+        <div class="start-hint">按 Enter / 空格 也可开始</div>
+      </div>
+
+      <div class="overlay-bottom">
+        <div id="opening-audio-tools" class="opening-audio-tools">
+          <button id="opening-mute" class="chip-btn chip-btn-dark" type="button">静音</button>
+          <label for="opening-volume" class="tool-label">开场音乐音量</label>
+          <input id="opening-volume" class="vol vol-dark" type="range" min="0" max="100" value="100" aria-label="开场音乐音量">
+        </div>
+        <div id="opening-audio-hint" class="audio-hint hide">点击任意处开启声音</div>
+      </div>
+    </section>
+
+    <!-- ============================ 结束屏覆盖层 ============================ -->
+    <section id="ending-overlay" class="overlay ending-overlay is-hidden" aria-label="结束屏" aria-hidden="true">
+      <div id="ending-bg" class="overlay-bg"></div>
+      <div class="overlay-scrim"></div>
+
+      <div class="overlay-tools">
+        <button id="ending-tool-flow" class="overlay-tool" type="button">流程设置</button>
+        <button id="ending-tool-settings" class="overlay-tool" type="button">播放设置</button>
+        <button id="ending-tool-cache" class="overlay-tool" type="button">缓存管理</button>
+        <button id="ending-tool-fullscreen" class="overlay-tool" type="button">全屏</button>
+      </div>
+
+      <div class="overlay-brand">舞台播放器<span>STAGE PLAYER</span></div>
+
+      <div class="overlay-content ending-content">
+        <div class="overlay-kicker">晚 会 结 束</div>
+        <h1 id="ending-title" class="overlay-title">感谢观看</h1>
+        <div class="ornament" aria-hidden="true"><span></span><i>◆</i><span></span></div>
+        <p id="ending-subtitle" class="overlay-subtitle">我们来年再会</p>
+        <div class="ending-actions">
+          <button id="btn-ending-return" class="btn btn-primary btn-ending" type="button">返回节目</button>
+          <button id="btn-ending-close" class="btn btn-ghost btn-ending" type="button">关闭晚会</button>
+        </div>
+      </div>
+
+      <div class="overlay-bottom">
+        <div id="ending-audio-hint" class="audio-hint hide">点击任意处开启声音</div>
+      </div>
+    </section>
+
+    <!-- ============================ 侧边抽屉：设置面板 ============================ -->
+    <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+    <aside id="drawer" class="drawer" aria-label="设置面板" aria-hidden="true">
+      <header class="drawer-head">
+        <div>
+          <div class="drawer-kicker">STAGE SETTINGS</div>
+          <h2 id="drawer-title" class="drawer-title">流程设置</h2>
+        </div>
+        <button id="drawer-close" class="btn btn-ghost btn-small" type="button">关闭</button>
+      </header>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+
+    <!-- ============================ 导入进度遮罩 ============================ -->
+    <div id="import-overlay" class="import-overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <div class="import-card">
+        <div class="drawer-kicker">IMPORTING</div>
+        <h2 id="import-title" class="import-title">正在导入到本地缓存</h2>
+        <div id="import-file" class="import-file">准备中…</div>
+        <div class="import-bar"><div id="import-bar-fill" class="import-bar-fill"></div></div>
+        <div class="import-meta">
+          <span id="import-count">已完成 0 / 0</span>
+          <span id="import-bytes">0 B / 0 B</span>
+        </div>
+        <p class="import-note">文件按 5MB 分片写入 IndexedDB，不会一次性读入整个文件。导入期间请勿关闭页面。</p>
+        <button id="import-cancel" class="btn btn-ghost" type="button">取消导入</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="false"></div>
+
+  <noscript>
+    <div class="noscript">舞台播放器需要启用 JavaScript 才能运行。</div>
+  </noscript>
+  <script src="./assets/app.js" defer></script>
+</body>
+</html>
