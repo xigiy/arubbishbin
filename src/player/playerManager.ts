@@ -11,6 +11,7 @@ import { clamp, errMessage, isAbortError, isNotAllowedError, setMediaSink } from
 import { assembleBlobFromChunks } from '../storage/repository';
 import { friendlyMediaError, probeMseMimeCandidates, isMseSupported } from '../importer/capability';
 import { MseStream } from './mediaSourceStream';
+import { isFFmpegSupported, terminateFFmpeg, transcodeWithFFmpeg } from './ffmpegFallback';
 
 export interface PlayerCallbacks {
   onState: () => void;
@@ -27,6 +28,8 @@ export interface PlayOptions {
   audioOnly?: boolean;
   useMSE?: boolean;
   outputId?: string;
+  /** 视频原生播放失败时是否允许自动用 ffmpeg.wasm 兜底解析（默认允许） */
+  ffmpegFallback?: boolean;
 }
 
 export class ProgramPlayer {
@@ -45,6 +48,18 @@ export class ProgramPlayer {
   private volume = 1;
   private muted = false;
   private outputId = '';
+
+  // ffmpeg.wasm 兜底解析状态
+  private allowFFmpeg = true;
+  private fallbackTried = false;
+  private fallbackActive = false;
+  private fallbackProgress = -1;
+  private fallbackLabel = '';
+  private fallbackUsed = false;
+  private fallbackRetryable = false;
+  private fallbackAbort: AbortController | null = null;
+  private nativeStartTime = 0;
+  private nativeAutoplay = true;
 
   constructor(
     private readonly media: HTMLVideoElement,
@@ -79,6 +94,11 @@ export class ProgramPlayer {
       seekLimited: !!this.mse,
       hasPrev: false,
       hasNext: false,
+      fallbackActive: this.fallbackActive,
+      fallbackProgress: this.fallbackProgress,
+      fallbackLabel: this.fallbackLabel,
+      fallbackUsed: this.fallbackUsed,
+      fallbackRetryable: this.fallbackRetryable,
     };
   }
 
@@ -100,6 +120,7 @@ export class ProgramPlayer {
     this.token++;
     this.stopTick();
     this.cleanupCurrent();
+    this.resetFallbackState();
     this.active = program;
     this.mode = program.type;
     this.loading = true;
@@ -119,6 +140,7 @@ export class ProgramPlayer {
       this.prepareLoading(program);
     }
     const token = ++this.token;
+    this.abortFallbackTask();
     this.mode = program.type;
     this.loading = true;
     this.error = null;
@@ -128,6 +150,15 @@ export class ProgramPlayer {
     if (opts.outputId !== undefined) this.outputId = opts.outputId;
     const autoplay = opts.autoplay !== false;
     const startTime = opts.startTime && opts.startTime > 0 ? opts.startTime : 0;
+    this.allowFFmpeg = opts.ffmpegFallback !== false;
+    this.fallbackTried = false;
+    this.fallbackUsed = false;
+    this.fallbackActive = false;
+    this.fallbackProgress = -1;
+    this.fallbackLabel = '';
+    this.fallbackRetryable = false;
+    this.nativeStartTime = startTime;
+    this.nativeAutoplay = autoplay;
     this.emitState();
 
     try {
@@ -165,7 +196,22 @@ export class ProgramPlayer {
     this.blocked = false;
     this.audioOnly = false;
     this.mseTrial = false;
+    this.resetFallbackState();
     this.emitState();
+  }
+
+  /** 仅在错误状态下由用户手动触发：跳过原生重试，直接用 ffmpeg 解析当前视频 */
+  retryWithFFmpeg(): void {
+    if (!this.active || this.active.type !== 'video' || this.fallbackActive || this.loading) return;
+    if (!isFFmpegSupported()) return;
+    const token = ++this.token;
+    this.stopTick();
+    const program = this.active;
+    const startTime = this.nativeStartTime;
+    const sourceError = this.error || '';
+    this.error = null;
+    this.emitState();
+    void this.startFFmpegFallback(program, token, startTime, true, sourceError, true);
   }
 
   /** 切换播放/暂停；若处于自动播放被拦截状态则作为用户手势重试播放 */
@@ -190,7 +236,15 @@ export class ProgramPlayer {
           this.blocked = true;
           this.emitState();
         } else if (!isAbortError(err)) {
-          this.handleFatal(this.active, token, friendlyMediaError(this.active, this.media.error ? this.media.error.code : undefined));
+          if (!this.active) return;
+          const resumeAt = this.media.currentTime > 1 ? this.media.currentTime : this.nativeStartTime;
+          this.handleNativeFailure(
+            this.active,
+            token,
+            friendlyMediaError(this.active, this.media.error ? this.media.error.code : undefined),
+            resumeAt,
+            true
+          );
         }
       }
     } else {
@@ -315,7 +369,7 @@ export class ProgramPlayer {
       const msg = isTimeout
         ? `无法播放「${program.name}」：媒体加载超时，文件可能损坏或编码不受支持。`
         : friendlyMediaError(program, code);
-      this.handleFatal(program, token, msg);
+      this.handleNativeFailure(program, token, msg, startTime, autoplay);
       return;
     }
     if (token !== this.token) return;
@@ -591,7 +645,142 @@ export class ProgramPlayer {
         this.emitState();
         return;
       }
-      this.handleFatal(program, token, friendlyMediaError(program, this.media.error ? this.media.error.code : undefined));
+      this.handleNativeFailure(
+        program,
+        token,
+        friendlyMediaError(program, this.media.error ? this.media.error.code : undefined),
+        this.nativeStartTime,
+        true
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------- 内部：ffmpeg.wasm 兜底
+
+  private resetFallbackState(): void {
+    this.fallbackTried = false;
+    this.fallbackActive = false;
+    this.fallbackProgress = -1;
+    this.fallbackLabel = '';
+    this.fallbackUsed = false;
+    this.fallbackRetryable = false;
+  }
+
+  private abortFallbackTask(): void {
+    const controller = this.fallbackAbort;
+    this.fallbackAbort = null;
+    if (controller) {
+      try { controller.abort(); } catch (err) { /* ignore */ }
+      terminateFFmpeg();
+    }
+    this.fallbackActive = false;
+  }
+
+  /** 原生加载 / 解码失败：视频且允许兜底时自动转交 ffmpeg，否则进入明确的错误状态 */
+  private handleNativeFailure(
+    program: Program,
+    token: number,
+    message: string,
+    startTime: number,
+    autoplay: boolean
+  ): void {
+    if (token !== this.token) return;
+    if (this.fallbackActive) return;
+    if (program.type === 'video') this.nativeStartTime = startTime;
+    if (program.type === 'video' && this.allowFFmpeg && !this.fallbackTried && isFFmpegSupported()) {
+      void this.startFFmpegFallback(program, token, startTime, autoplay, message, false);
+      return;
+    }
+    this.handleFatal(program, token, message);
+  }
+
+  private async startFFmpegFallback(
+    program: Program,
+    token: number,
+    startTime: number,
+    autoplay: boolean,
+    sourceError: string,
+    manual: boolean
+  ): Promise<void> {
+    this.fallbackTried = true;
+    this.fallbackActive = true;
+    this.fallbackUsed = false;
+    this.fallbackProgress = -1;
+    this.fallbackLabel = '正在加载 ffmpeg 解析器（首次约 31MB）…';
+    this.fallbackRetryable = false;
+    this.loading = true;
+    this.error = null;
+    this.blocked = false;
+    this.mseTrial = false;
+    this.nativeStartTime = startTime;
+    this.nativeAutoplay = autoplay;
+
+    // 清理原生播放失败时残留的媒体与 MSE（不改动 token，不中止即将开始的 ffmpeg 任务）
+    this.releasing = true;
+    this.destroyMse();
+    this.cleanupMedia();
+    if (this.objectUrl) {
+      try { URL.revokeObjectURL(this.objectUrl); } catch (err) { /* ignore */ }
+      this.objectUrl = null;
+    }
+    this.releasing = false;
+    this.emitState();
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this.fallbackAbort = controller;
+
+    try {
+      const result = await transcodeWithFFmpeg(program, {
+        audioOnly: this.audioOnly,
+        signal: controller ? controller.signal : undefined,
+        onStage: (label: string, progress: number) => {
+          if (token !== this.token) return;
+          this.fallbackLabel = progress > 0 && progress < 1 ? `${label} ${Math.round(progress * 100)}%` : label;
+          this.fallbackProgress = progress;
+          this.emitState();
+        },
+      });
+      if (token !== this.token) return;
+      if (this.fallbackAbort === controller) this.fallbackAbort = null;
+      this.fallbackActive = false;
+      this.fallbackProgress = 1;
+      this.fallbackUsed = true;
+      this.loading = true;
+      this.emitState();
+
+      const url = URL.createObjectURL(result.blob);
+      this.objectUrl = url;
+      const media = this.media;
+      this.applyMediaElementSettings(media);
+      media.src = url;
+      try { media.load(); } catch (err) { /* ignore */ }
+      try {
+        await this.waitForMetadata(media, 15000);
+      } catch (err) {
+        if (token !== this.token) return;
+        const code = media.error ? media.error.code : 0;
+        throw new Error('ffmpeg 已生成输出，但浏览器仍无法加载（' + (code ? '媒体错误码 ' + code : '元数据超时') + '）');
+      }
+      if (token !== this.token) return;
+      if (startTime > 0) {
+        const dur = media.duration;
+        const target = isFinite(dur) && dur > 0 ? Math.min(startTime, Math.max(0, dur - 0.05)) : startTime;
+        try { media.currentTime = target; } catch (err) { /* ignore */ }
+      }
+      this.loading = false;
+      this.emitState();
+      if (autoplay) await this.tryPlay(token);
+      else this.emitTick();
+    } catch (err) {
+      if (token !== this.token) return;
+      if (this.fallbackAbort === controller) this.fallbackAbort = null;
+      this.fallbackActive = false;
+      if (isAbortError(err)) return;
+      const detail = errMessage(err);
+      const prefix = manual ? 'ffmpeg 解析失败：' : 'ffmpeg 兜底解析失败：';
+      let msg = prefix + detail;
+      if (sourceError) msg += '（浏览器原生播放也无法完成：' + sourceError + '）';
+      this.handleFatal(program, token, msg);
     }
   }
 
@@ -599,17 +788,24 @@ export class ProgramPlayer {
 
   private handleFatal(program: Program, token: number, message: string): void {
     if (token !== this.token) return;
-    if (this.error === message) return;
+    const ffmpegOk = program.type === 'video' && !this.fallbackActive && isFFmpegSupported();
+    let finalMessage = message;
+    if (ffmpegOk && finalMessage.indexOf('「用 ffmpeg 解析播放」') === -1) {
+      finalMessage += ' 可点击「用 ffmpeg 解析播放」在本机自动转码后再试。';
+    }
+    if (this.error === finalMessage) return;
     this.loading = false;
     this.blocked = false;
-    this.error = message;
+    this.error = finalMessage;
+    this.fallbackRetryable = ffmpegOk;
     this.stopTick();
-    this.callbacks.onError(message);
+    this.callbacks.onError(finalMessage);
     this.emitState();
   }
 
   private cleanupCurrent(): void {
     this.stopTick();
+    this.abortFallbackTask();
     this.releasing = true;
     try {
       this.destroyMse();
@@ -735,11 +931,15 @@ export class ProgramPlayer {
 
   private readonly onMediaError = (): void => {
     if (this.releasing || this.mseTrial || !this.active) return;
+    if (this.fallbackActive) return;
     if (this.loading || this.error) return; // 加载阶段由 waitForMetadata 统一报错
-    this.handleFatal(
+    const resumeAt = this.media.currentTime > 1 ? this.media.currentTime : this.nativeStartTime;
+    this.handleNativeFailure(
       this.active,
       this.token,
-      friendlyMediaError(this.active, this.media.error ? this.media.error.code : undefined)
+      friendlyMediaError(this.active, this.media.error ? this.media.error.code : undefined),
+      resumeAt,
+      this.nativeAutoplay
     );
   };
 

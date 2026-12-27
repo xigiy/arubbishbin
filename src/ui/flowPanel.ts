@@ -216,7 +216,7 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
   // ------------------------------------------------------------ 角色音乐
   const roleSection = E('section', { class: 'panel-section' },
     E('h3', { class: 'panel-section-title', text: '角色音乐' }),
-    E('p', { class: 'panel-section-desc', text: '暖场、开场、过场、结束各可配置一到多首。可从已导入的音频或视频（取音轨）中选择，并单独设置循环与音量。导入文件夹时也会按命名规则自动填入未配置的角色；有多首候选时，默认每次进入该阶段随机播放其中一首（暖场可在上方开启「按顺序播放」）。' }),
+    E('p', { class: 'panel-section-desc', text: '暖场、开场、过场、结束各可配置一到多首。可从已导入的音频或视频（取音轨）中选择，并单独设置循环与音量。导入文件夹或压缩包时也会按命名规则自动填入未配置的角色；有多首候选时，默认每次进入该阶段随机播放其中一首（暖场可在上方开启「按顺序播放」）。' }),
     E('p', { class: 'panel-section-desc check-row-desc', text: '阶段顺序：暖场屏 → 开场屏 → 节目（节目之间为过场）→ 结束屏。暖场屏只播暖场音乐并执行暖场倒计时；点击「进入开场屏」后暖场淡出，开场屏只播开场音乐；点击「开始晚会」进入第一个节目前的过场。' })
   );
 

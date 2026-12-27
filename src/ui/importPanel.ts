@@ -18,12 +18,20 @@ function infoSection(title: string, lines: string[], extra?: Node): HTMLElement 
 export function renderImportPanel(app: AppApi, body: HTMLElement): PanelController {
   const count = app.getPrograms().length;
 
+  const folderSupported = app.isFolderImportSupported();
   const pickBtn = E('button', {
     id: 'btn-import-pick',
-    class: 'btn btn-primary btn-block import-pick-btn',
+    class: 'btn btn-primary btn-block import-pick-btn' + (folderSupported ? '' : ' hide'),
     type: 'button',
-    onClick: () => app.triggerImport(),
+    onClick: () => app.triggerImport('folder'),
   }, count > 0 ? '选择文件夹并追加导入' : '选择文件夹并导入');
+
+  const archiveBtn = E('button', {
+    id: 'btn-import-archive',
+    class: (folderSupported ? 'btn btn-secondary' : 'btn btn-primary') + ' btn-block import-pick-btn import-archive-btn',
+    type: 'button',
+    onClick: () => app.triggerImport('archive'),
+  }, count > 0 ? '选择压缩包并追加导入（兜底）' : '选择压缩包并导入（.zip / .tar / .tar.gz）');
 
   const currentHint = count > 0
     ? E('p', {
@@ -32,22 +40,30 @@ export function renderImportPanel(app: AppApi, body: HTMLElement): PanelControll
       })
     : E('p', {
         class: 'field-hint import-current-hint',
-        text: '还没有节目。选择一个装有节目素材的文件夹开始筹备。',
+        text: folderSupported
+          ? '还没有节目。选择一个装有节目素材的文件夹（或压缩包）开始筹备。'
+          : '还没有节目。当前浏览器不支持选择文件夹，请用压缩包导入。',
       });
 
   const intro = E('section', { class: 'panel-section import-intro-section' },
-    E('h3', { class: 'panel-section-title', text: '从文件夹导入' }),
+    E('h3', { class: 'panel-section-title', text: '从文件夹或压缩包导入' }),
     E('p', {
       class: 'panel-section-desc',
-      text: '点击下方按钮选择整个文件夹（支持子文件夹，中文与带空格的文件名均可）。文件按原始相对路径读取，并按 5MB 分片写入浏览器本地缓存，不会一次性读入内存。',
+      text: '选择整个文件夹（支持子文件夹，中文与带空格的文件名均可），文件按原始相对路径读取，并按 5MB 分片写入浏览器本地缓存。无法选择文件夹时（部分手机浏览器、平板或受限环境），或者手头只有压缩包时，用下方的「选择压缩包导入」作为兜底。',
     }),
     pickBtn,
+    archiveBtn,
+    !folderSupported ? E('p', { class: 'field-hint', text: '当前浏览器不支持文件夹选择，已切换为压缩包导入。' }) : null,
+    E('p', {
+      class: 'field-hint',
+      text: '压缩包支持 .zip、.tar、.tar.gz、.tgz：会先解压为临时文件，再按与文件夹完全相同的语法识别并写入本地缓存；不支持加密压缩包与嵌套压缩包。',
+    }),
     currentHint
   );
 
   const formats = infoSection('可识别的类型', [
     '音频：mp3 / wav / ogg / flac / m4a / aac',
-    '视频：mp4 / webm / mov / mkv（支持切换「仅播放音轨」）',
+    '视频：mp4 / webm / mov / mkv / avi / flv / wmv / m4v / mpg / mpeg / ts / 3gp（支持切换「仅播放音轨」；浏览器无法直接播放时自动用内置 ffmpeg.wasm 兜底转码为 WebM / MP3）',
     'HTML 页面：.html / .htm（以 iframe 沙箱嵌入播放；文件名含「暖场屏 / 开场屏 / 结束屏」或 warmup / opening / ending 时会自动填入对应自定义屏幕）',
     '图片：jpg / jpeg / png / gif / webp（也可在流程设置中设为暖场屏 / 开场屏 / 结束屏背景）',
     '网页：.url 快捷方式（默认新窗口打开），也可以在「添加网页」里手动填写网址',
@@ -86,10 +102,10 @@ export function renderImportPanel(app: AppApi, body: HTMLElement): PanelControll
   }, '下载测试数据集 stage-player-test-data.zip');
 
   const note = E('section', { class: 'panel-section' },
-    E('p', { class: 'panel-section-desc', text: '随项目附带一份测试数据集压缩包（含简单 HTML、短视频、音乐、图片、.url 网页快捷方式，以及数字前缀、中场休息、暖场 / 开场 / 过场 / 结束角色文件夹、自定义暖场屏 / 开场屏 / 结束屏 HTML 和节目专属过场示例）。解压后选择其中的「舞台播放器测试素材」文件夹导入即可体验完整流程。' }),
+    E('p', { class: 'panel-section-desc', text: '随项目附带一份测试数据集压缩包（含简单 HTML、短视频、音乐、图片、.url 网页快捷方式，以及数字前缀、中场休息、暖场 / 开场 / 过场 / 结束角色文件夹、自定义暖场屏 / 开场屏 / 结束屏 HTML 和节目专属过场示例）。下载后可以直接用「选择压缩包导入」导入，也可以解压后选择其中的「舞台播放器测试素材」文件夹导入。' }),
     E('div', { class: 'import-download-row' }, downloadLink),
     E('p', { class: 'panel-section-desc panel-section-desc-small' },
-      '导入过程中会显示进度悬浮窗，可随时取消；取消或出错时本次已写入的分片与节目会全部回滚。'
+      '导入过程中会显示进度悬浮窗，可随时取消；取消或出错时本次已写入的分片与节目会全部回滚。压缩包作为兜底：解压过程中取消不会写入任何内容。'
     )
   );
 

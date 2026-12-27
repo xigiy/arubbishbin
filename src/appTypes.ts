@@ -140,7 +140,12 @@ export interface AppApi {
   /** 由控制台在进入详细模式时回调：刷新节目单与界面 */
   onPanelOpened(): void;
   toggleFullscreen(): void;
-  triggerImport(): void;
+  /** 触发导入：folder = 文件夹（默认；浏览器不支持时自动回退压缩包）；archive = 压缩包兜底 */
+  triggerImport(source?: 'folder' | 'archive'): void;
+  /** 当前浏览器是否支持 webkitdirectory 文件夹选择 */
+  isFolderImportSupported(): boolean;
+  /** 播放错误时手动让 ffmpeg.wasm 解析当前视频 */
+  retryWithFFmpeg(): void;
 
   toast(message: string, kind?: 'info' | 'success' | 'warn' | 'error', durationMs?: number): void;
 }

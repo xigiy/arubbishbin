@@ -113,7 +113,7 @@ export function renderCachePanel(app: AppApi, body: HTMLElement): PanelControlle
   // ------------------------------------------------------------ 条目列表
   const list = E('div', { class: 'cache-list' });
   if (!programs.length) {
-    list.appendChild(E('div', { class: 'cache-empty' }, '暂无缓存条目。导入文件夹后，这里会显示每个节目占用的空间。'));
+    list.appendChild(E('div', { class: 'cache-empty' }, '暂无缓存条目。导入文件夹或压缩包后，这里会显示每个节目占用的空间。'));
   } else {
     for (let i = 0; i < programs.length; i++) {
       const p = programs[i];

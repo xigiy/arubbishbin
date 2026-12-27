@@ -37,6 +37,15 @@ export interface ScanFileItem {
   fromFolder?: boolean;
 }
 
+/** 压缩包解压得到的文件条目：显式携带解压后的相对路径（压缩包内路径或加上归档名根目录） */
+export interface ImportPathEntry {
+  file: File;
+  path: string;
+}
+
+/** 扫描输入：文件夹选择得到的 File（读取 webkitRelativePath），或带显式路径的压缩包条目 */
+export type ImportInput = File | ImportPathEntry;
+
 export interface ScanWebItem {
   kind: 'web';
   name: string;
@@ -202,8 +211,13 @@ function orderEntries(entries: ScanEntry[]): ScanEntry[] {
   return nonMid.slice(0, idx).concat(mids, nonMid.slice(idx));
 }
 
-async function readRawFile(file: File): Promise<RawFile | null> {
-  const rawPath = (file as any).webkitRelativePath;
+function isPathEntry(input: ImportInput): input is ImportPathEntry {
+  return typeof (input as ImportPathEntry).path === 'string' && !!(input as ImportPathEntry).file;
+}
+
+async function readRawFile(input: ImportInput): Promise<RawFile | null> {
+  const file = isPathEntry(input) ? input.file : input;
+  const rawPath = isPathEntry(input) ? input.path : (file as any).webkitRelativePath;
   const relativePath = typeof rawPath === 'string' && rawPath ? rawPath : file.name;
   const ext = getExt(file.name);
   const type = typeFromExt(ext);
@@ -236,7 +250,7 @@ interface FolderMeta {
 /**
  * 第一遍扫描：只读取文件名、大小与 .url 文本，不读取媒体内容，速度快且不占内存。
  */
-export async function scanFolderFiles(files: File[]): Promise<ScanResult> {
+export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult> {
   let ignored = 0;
   let totalBytes = 0;
   const normalRaw: RawFile[] = [];
@@ -244,8 +258,8 @@ export async function scanFolderFiles(files: File[]): Promise<ScanResult> {
   const folderMains = new Map<string, RawFile[]>();
   const folderMarkers = new Map<string, RawFile[]>();
 
-  for (let i = 0; i < files.length; i++) {
-    const raw = await readRawFile(files[i]);
+  for (let i = 0; i < inputs.length; i++) {
+    const raw = await readRawFile(inputs[i]);
     if (!raw) {
       ignored++;
       continue;

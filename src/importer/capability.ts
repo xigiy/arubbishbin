@@ -286,6 +286,9 @@ export function friendlyMediaError(program: Program, code?: number): string {
     } else {
       hint = ' 可尝试转换为 MP3 音频或 WebM(VP8/VP9 + Opus) 视频。';
     }
+    if (program.type === 'video') {
+      hint += ' 也可点击「用 ffmpeg 解析播放」，由内置 ffmpeg 在本机转码为 WebM 后播放。';
+    }
   }
   return base + reason + hint;
 }

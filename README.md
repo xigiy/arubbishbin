@@ -1,11 +1,12 @@
 # 舞台播放器（Stage Player）
 
-文件夹驱动的晚会 / 联欢会节目播放器。纯前端静态项目，把整个节目文件夹（含子文件夹）导入到浏览器本地缓存，按「暖场屏 → 开场屏 → 节目播放 ⇄ 过场 → 结束屏」的流程完成一场晚会的播放。
+文件夹驱动的晚会 / 联欢会节目播放器。纯前端静态项目，把整个节目文件夹（含子文件夹）或压缩包导入到浏览器本地缓存，按「暖场屏 → 开场屏 → 节目播放 ⇄ 过场 → 结束屏」的流程完成一场晚会的播放；浏览器实在无法解码的视频会由内置 ffmpeg.wasm 兜底解析。
 
-- 无后端、无框架、无运行时第三方依赖；打包后 `app.js` 约 **82 KB（gzip）**、`app.css` 约 **12.4 KB（gzip）**，远低于 100 KB 预算。
+- 无后端、无框架；第三方运行时库（`fflate` 解压、`@ffmpeg/ffmpeg` 客户端）已全部打进单个 `app.js`，打包后 `app.js` 约 **100 KB（gzip）**、`app.css` 约 **12.4 KB（gzip）**。`ffmpeg.wasm` 核心（约 30.7 MB 的 wasm + 核心脚本 + worker）只在视频原生播放失败时才按需加载，不占用首屏流量。
 - 所有资源引用均为相对路径，可直接部署在 `https://<用户名>.github.io/<仓库名>/` 子路径下。
 - 面向 1920×1080 及以上大屏，深色舞台风格、大按钮大字；同时兼顾不支持硬件加速、内存较小的老电脑（不使用 WebGL、Canvas 特效、CSS 3D 变换、大面积模糊/阴影/渐变动画；过渡只用简短的 `opacity` / `transform: translate`）。默认叠加的**网格动画**也只由 `repeating` 线性渐变细线与 `transform: translate` 位移构成，可用开关关闭，`prefers-reduced-motion` 时自动静止。
 - 舞台悬浮窗支持**收起（贴边）/ 简化（迷你控制条）/ 详细（表单控制台）三种模式**，可拖动并记住位置与模式；原角落的「控制台 / 设置 / 上一个 / 下一个」四个常驻按钮已删除，**触屏优先**（大点击区域、不使用 hover 依赖、界面不使用 emoji）。
+- 支持**文件夹与压缩包导入**：可直接选择文件夹，也可选择 `.zip` / `.tar` / `.tar.gz` / `.tgz` 压缩包（文件夹选择的兜底；不支持 `webkitdirectory` 的浏览器会自动改用压缩包方式），两者走同一套语法与缓存流程。
 - 支持**文件夹语法**：数字前缀排序并去前缀、`中场休息` 自动居中、`暖场音乐/` `开场音乐/` `过场音乐/` `结束音乐/` 角色文件夹（暖场可顺序播放并设置倒计时，其余随机播放）、数字前缀文件夹作为节目并可带专属过场音乐（如 `1-节目一/warmup/音乐.mp3`）、文件名含「暖场屏 / 开场屏 / 结束屏」的 HTML 自动作为自定义屏幕。角色音乐与专属过场曲目不在节目单逐条显示，节目单上下方用「暖场屏」「开场屏」「结束屏」标记展示流程位置与角色音乐摘要。随项目附带可直接下载的测试数据集 `stage-player-test-data.zip`。
 
 ---
@@ -17,7 +18,7 @@
 需要 Node.js 16+（推荐 20）。
 
 ```bash
-npm install          # 只安装构建工具（TypeScript + Rollup），不会进入最终产物
+npm install          # 安装构建工具与运行时库（TypeScript、Rollup、fflate、@ffmpeg/ffmpeg、@ffmpeg/core）
 npm run typecheck    # 可选：类型检查
 npm run build        # 编译 TS → 打包 → 生成 dist/
 npm run preview      # 本地静态服务器，默认 http://127.0.0.1:4173/
@@ -28,11 +29,15 @@ npm run preview      # 本地静态服务器，默认 http://127.0.0.1:4173/
 ```
 dist/
 ├── index.html
-├── stage-player-test-data.zip  # 测试数据集（来自 public/，解压后选择文件夹导入）
+├── stage-player-test-data.zip  # 测试数据集（来自 public/，可直接作为压缩包导入，也可解压后选文件夹）
 ├── .nojekyll             # 告诉 GitHub Pages 不要用 Jekyll 处理
-└── assets/
-    ├── app.js            # 单个 IIFE 脚本（全局名 StagePlayer）
-    └── app.css
+├── assets/
+│   ├── app.js            # 单个 IIFE 脚本（全局名 StagePlayer，含 fflate 与 @ffmpeg/ffmpeg 客户端）
+│   └── app.css
+└── ffmpeg/               # 仅视频兜底解析时按需加载（首屏不下载）
+    ├── ffmpeg-worker.js  # 由 @ffmpeg/ffmpeg 的 worker 单独打包（ES Module）
+    ├── ffmpeg-core.js    # @ffmpeg/core 单线程核心（ES Module）
+    └── ffmpeg-core.wasm  # 约 30.7 MB
 ```
 
 > `dist/` 是构建产物，已在 `.gitignore` 中忽略；可直接把 `dist/` 目录内容上传到任意静态托管或 Pages 分支。
@@ -60,12 +65,13 @@ dist/
 | 浏览器 | 版本 | 说明 |
 | --- | --- | --- |
 | Chrome / Edge（Windows、Linux） | 80+ | 推荐。Windows 版自带 H.264 / AAC 解码 |
-| Firefox（Windows、Linux） | 90+ | 视频/音频解码依赖系统的 ffmpeg / GStreamer 组件 |
-| Linux 开源 Chromium | 较新版本 | 常缺少 H.264 / AAC 专利解码器，MP4 可能无法播放，建议改用 WebM（VP8/VP9 + Vorbis/Opus）或 OGG / MP3 / WAV |
+| Firefox（Windows、Linux） | 90+ | 视频/音频解码依赖系统的 ffmpeg / GStreamer 组件；不支持时可用内置 ffmpeg.wasm 兜底 |
+| Linux 开源 Chromium | 较新版本 | 常缺少 H.264 / AAC 专利解码器，MP4 可能无法直接播放；可用内置 ffmpeg.wasm 兜底转码为 WebM（VP8 + Opus），或提前转成 WebM / OGG / MP3 / WAV |
 
 兼容性设计：
 
-- 文件夹选择统一使用 `<input type="file" webkitdirectory multiple>`，**不使用** `showDirectoryPicker` 等 Chrome 专有 API。
+- 文件夹选择使用 `<input type="file" webkitdirectory multiple>`，**不使用** `showDirectoryPicker` 等 Chrome 专有 API；同时提供 `<input type="file" accept=".zip,.tar,.tar.gz,.tgz">` 压缩包导入作为兜底（检测不到 `webkitdirectory` 时自动改用压缩包选择器）。
+- 压缩包解压优先使用浏览器原生 `DecompressionStream`（流式解压，不把整包或整个大文件读入内存）；不支持时自动回退到打包进来的 `fflate` 纯 JS 解压。
 - `MediaSource`、`navigator.storage.estimate()`、`navigator.storage.persist()`、`HTMLMediaElement.setSinkId`、Fullscreen API（含 Firefox 的 `webkitRequestFullscreen` 兼容名）等均先做特性检测，不支持时自动降级并在界面上说明。
 - 导入时用 `canPlayType()` / `MediaSource.isTypeSupported()` 预判格式，列表标记「可播放 / 可能不支持」；真正播放失败时会在播放区显示明确的中文原因（例如缺少解码器、文件损坏、加载超时），不会卡在加载中。
 - 媒体资源严格单一实例：节目音视频共用一个 `<video>`、图片用一个 `<img>`、HTML / 网页共用一个 `<iframe>`、角色音乐使用独立的单个隐藏 `<audio>`；切换节目时先 `pause()`、清空 `src` 并 `revokeObjectURL()`。同一时刻只有一路声音（仅淡出过渡允许约 0.5 秒重叠）。
@@ -73,7 +79,7 @@ dist/
 ### Linux 桌面使用建议
 
 - 使用 **完整版 Chrome / Edge** 或 **Firefox**；若使用发行版自带的开源 Chromium，请把视频转成 **WebM（VP8/VP9 + Vorbis/Opus）**，音频可用 MP3 / OGG / WAV / FLAC。
-- Firefox 需要系统装有 `ffmpeg` / `gstreamer` 解码插件才能播放 H.264/AAC 等格式。
+- Firefox 需要系统装有 `ffmpeg` / `gstreamer` 解码插件才能直接播放 H.264/AAC 等格式；否则交给内置 ffmpeg.wasm 兜底（首次约需加载 31MB 核心）。
 - 可以在「播放设置」里关闭「大视频流式播放（MediaSource）」，强制使用 Blob 方式（较慢且占内存，但顺序无关）。
 - 4GB 内存的老机器播放大视频时，请保持「大视频流式播放」开启，避免把整个文件读入内存。
 
@@ -88,16 +94,16 @@ dist/
   - **详细**：在简化控制条点「详细」展开的可拖动表单控制台，从上到下依次是标题栏、**实时运行概览**、五个表单分区。
   - **收起（贴边）**：点「收起」后窗口缩成贴在屏幕左 / 右边缘的小把手（带阶段色点与「舞台」竖排文字）。点击把手会回到收起前的模式；按住把手可上下拖动，松手自动吸附到更近的左或右边缘，位置同样会被记住。
 - 详细模式的**实时运行概览**（固定在标题栏下方，不随表单滚动）：
-  - 阶段药丸（暖场屏 / 开场屏 / 演出中 / 过场 / 结束屏）、运行状态（等待导入 / 等待进入开场屏 / 暖场音乐播放中 / 倒计时结束 · 暖场音乐已暂停 / 等待开始 / 开场音乐播放中 / 加载中 / 正在播放 / 已暂停 / 图片展示中 / 等待点播 / 结束屏 / 晚会已关闭等）、进度时间 `mm:ss / mm:ss` 与进度条、当前音量；
+  - 阶段药丸（暖场屏 / 开场屏 / 演出中 / 过场 / 结束屏）、运行状态（等待导入 / 等待进入开场屏 / 暖场音乐播放中 / 倒计时结束 · 暖场音乐已暂停 / 等待开始 / 开场音乐播放中 / 加载中 / ffmpeg 解析中 / 正在播放 / 正在播放（ffmpeg 解析） / 已暂停 / 图片展示中 / 等待点播 / 结束屏 / 晚会已关闭等）、进度时间 `mm:ss / mm:ss` 与进度条、当前音量；
   - 当前节目名称（类型、文件大小）与完整相对路径；
   - 上一个 / 下一个节目名称与「第 i / n 个」位置；当前正在播放的角色音乐（或试听中）曲目；
   - 快捷按钮：`◁ 上一个`、`▶︎ / ❚❚ 播放暂停 / 开始晚会 / 导入文件夹`、`下一个 ▷`、`停止`、`静音 / 取消静音`；
   - 统计：普通节目数、分组数、角色音乐首数、缓存总大小。
 - 详细模式的五个**表单分区**（同时存在于同一窗口中，可纵向滚动）：
   - `01 节目单`：阶段药丸、节目数量、节目列表（每行额外显示完整相对路径；带专属过场的节目标出「专属过场 N 首」；首尾带「暖场屏」「开场屏」「结束屏」标记，未启用暖场屏时不显示暖场标记）、分组 / 角色音乐 / 缓存摘要、`＋ 导入`、`＋ 添加网页`、`全屏显示`；
-  - `02 导入节目`：选择文件夹导入、可识别类型、角色音乐规则、文件夹语法与测试数据集下载；
+  - `02 导入节目`：选择文件夹导入、选择压缩包导入（兜底）、可识别类型、角色音乐规则、文件夹语法与测试数据集下载；
   - `03 流程设置`：暖场屏（标题 / 副标题 / 背景色 / 背景图 / 自定义 HTML、暖场顺序播放、倒计时秒数）、开场屏（含自定义 HTML）、结束屏（含自定义 HTML）、角色音乐（暖场 / 开场 / 过场 / 结束）、播放流程（自动连播、网格动画开关）；
-  - `04 播放设置`：大视频流式播放（MediaSource）与音频输出设备；
+  - `04 播放设置`：大视频流式播放（MediaSource）、ffmpeg 兜底解析开关与音频输出设备；
   - `05 缓存管理`：缓存统计、持久化存储、一键清空与逐条删除。
 - 窗口顶部有一排**表单目录**（节目单 / 导入 / 流程设置 / 播放设置 / 缓存管理）：点击只会把表单滚动定位到对应分区；滚动时目录高亮自动跟随。
 - **拖动与位置记忆**：简化条、详细窗口都可按住空白拖动区域拖动（鼠标或手指均可），各自记住位置（`stage-player.float.mini` / `stage-player.float.full`）；贴边把手记住贴靠侧与高度（`stage-player.float.peek`）；当前模式记在 `stage-player.panel.mode`，刷新后恢复。拖动范围始终被限制在当前视口内；简化条内容变化变宽时也会重新拉回视口。
@@ -112,19 +118,28 @@ dist/
 - **触屏优先**：粗指针设备下进一步放大可点击区域（简化条按钮 ≥ 50px、详细标题栏按钮与概览按钮 ≥ 48px、节目行内操作按钮 ≥ 44px、行主按钮 ≥ 56px、视频控制按钮 ≥ 48px、贴边把手宽 48px × 高 122px）；全局 `touch-action: manipulation` 防止双击缩放；不依赖 hover；界面符号全部是普通文本符号 / 文字（`◁ ▷ ▶︎ ❚❚ ＋ ◇ ◆` 与「导入 / 详细 / 收起 / 停止」等），**不使用任何 emoji**。
 - 打开详细控制台时不自动聚焦输入框，避免触屏设备弹出软键盘。
 
-### 2. 导入文件夹与文件夹语法
+### 2. 导入文件夹 / 压缩包与文件夹语法
 
-- 点右下角简化控制条上的「`详细`」打开表单控制台（或直接点欢迎页的「导入文件夹，开始筹备」），点顶部目录「导入」，再点「选择文件夹并导入」。浏览器会递归读取所有子文件夹，保留相对路径；扩展名大小写不敏感；中文、空格文件名均已处理。再次导入会追加到现有节目之后，不会覆盖。
+- 点右下角简化控制条上的「`详细`」打开表单控制台（或直接点欢迎页的「导入文件夹或压缩包，开始筹备」），点顶部目录「导入」：
+  - **选择文件夹并导入**：浏览器递归读取所有子文件夹，保留相对路径；扩展名大小写不敏感；中文、空格文件名均已处理。
+  - **选择压缩包并导入（兜底）**：支持 `.zip`（推荐）、`.tar`、`.tar.gz`、`.tgz`。压缩包会先解压为临时文件，再按与文件夹完全相同的语法与缓存流程导入；适合移动端、平板或无法使用文件夹选择器的浏览器。若浏览器检测不到 `webkitdirectory`，「导入」区会自动隐藏文件夹按钮并引导使用压缩包。
+  - 两种方式都支持多次导入追加，不会覆盖已有节目；导入进度窗在解压阶段同样显示进度、可取消（解压时取消不会写入任何内容）。
 - 识别的类型：
 
   | 类型 | 扩展名 | 播放方式 |
   | --- | --- | --- |
   | 音频 | `mp3` `wav` `ogg` `flac` `m4a` `aac` | 大字号歌名 + 大进度条 + 上一曲 / 播放暂停 / 下一曲 |
-  | 视频 | `mp4` `webm` `mov` `mkv` | 铺满播放区，悬浮控制条；可切「仅播放音轨」 |
+  | 视频 | `mp4` `webm` `mov` `mkv` `avi` `flv` `wmv` `m4v` `mpg` `mpeg` `ts` `3gp` | 铺满播放区，悬浮控制条；可切「仅播放音轨」。原生播放失败时自动用 ffmpeg.wasm 兜底转码 |
   | HTML | `html` `htm` | 以 `iframe` 沙箱（`allow-scripts allow-forms allow-modals allow-popups`）全屏加载；文件名含「暖场屏 / 开场屏 / 结束屏」等时自动填入对应自定义屏幕 |
   | 图片 | `jpg` `jpeg` `png` `gif` `webp` | 可在播放区显示，也可作为暖场 / 开场 / 结束屏背景 |
   | 网页 | `.url` 快捷方式、手动添加的网址 | iframe 内嵌，或「跳转新窗口」 |
 
+- **压缩包规则**：
+  - 压缩包内只有一个顶层文件夹且它不是数字前缀节目文件夹时，把它当作与「选择文件夹」等价的根目录；如果根目录直接散落文件、有多个顶层目录，或唯一顶层文件夹本身就是 `1-节目一/` 这样的节目文件夹，会自动以压缩包文件名（去掉扩展名）补一层根目录，保证节目文件夹检测、分组与文件夹导入一致（例：`topA.zip` 内的 `1-独节目/内容.wav` → `topA/1-独节目/内容.wav`，节目名仍为「独节目」）。
+  - 自动跳过 `__MACOSX/`、`.DS_Store`、`Thumbs.db`、`desktop.ini`、`._*` 等系统垃圾；含 `..` 的路径条目会被丢弃（防目录穿越）。
+  - 不支持加密压缩包与不支持的压缩方法（这些条目会被跳过并提示数量）；不支持嵌套压缩包（压缩包里的 zip 会被当作不支持的文件忽略）。
+  - ZIP 文件名编码：优先按 UTF-8 标记解码，未标记时先尝试 UTF-8，失败后按 GB18030 / GBK 解码（兼容 Windows 中文压缩包）。
+  - 解压只读中央目录 + 逐条目 `Blob.slice`，大文件无需整包读入内存；旧浏览器无 `DecompressionStream` 时回退 fflate 纯 JS 解压（会占用与压缩文件相当的额外内存）。
 - `.url` 快捷方式：读取文件中的 `URL=` 行（或任意 `http(s)://` 链接），默认以「跳转新窗口」方式打开；在列表里点「改」可以改成 iframe 内嵌。
 - 「添加网页」：位于控制台「节目单」分区底部的「＋ 添加网页」按钮，手动输入名称、网址（不写协议自动补 `https://`）与打开方式。
 - 导入进度浮层显示当前文件、已完成数量 / 总数与字节进度，可随时「取消导入」；取消后会回滚本次已写入的全部分片与节目记录。
@@ -151,14 +166,15 @@ dist/
 - 角色音乐仍保留在本地缓存中：可在「流程设置」里试听、改选、清除，也可在「缓存管理」里查看大小、带角色标签并逐条删除。
 - 自动识别时，角色为空则自动填充；角色已有配置时，新识别到的同角色曲目会**追加**进随机候选池（不覆盖已选主曲目），因此不会出现“被识别为角色音乐却又混进节目单”的情况。
 
-**随附测试数据集 `stage-player-test-data.zip`**（约 330 KB）：
+**随附测试数据集 `stage-player-test-data.zip`**（约 424 KB，20 个文件 + 7 个目录）：
 
 - 下载方式：应用内控制台顶部目录「导入」分区中的「下载测试数据集」按钮，或直接访问站点根目录的 `stage-player-test-data.zip`。
-- 解压后选择 `舞台播放器测试素材/` 文件夹导入即可，包含：
+- 可直接用「选择压缩包并导入」导入该 zip，或解压后选择 `舞台播放器测试素材/` 文件夹导入，二者结果一致。包含：
   - `1-群舞.webm`（6 秒 VP8+Opus 视频）、`2-独唱.mp3`、`3-合唱.wav`（数字前缀示例）；
   - `中场休息.html`（自动居中示例）；
   - `暖场音乐/warm-a.mp3`、`warm-b.wav`（暖场 2 首，默认按顺序播放）；`过场音乐/a.mp3`、`b.wav`（过场 2 首随机）；`开场音乐.mp3`、`结束音乐.mp3`；
   - `4-互动/`（数字前缀文件夹节目示例，内含 `暖场/互动专属过场.mp3` 专属过场）；`暖场屏.html`、`开场屏.html`、`结束屏.html`（自定义屏幕 HTML 自动识别示例）；
+  - `5-兜底转码示例.avi`（2 秒 MPEG-4 + MP3 的 AVI，用于体验 ffmpeg 兜底解析：浏览器无法原生播放时会自动转成 WebM 播放，首次需加载约 31MB 核心）；
   - `图片/海报.png`、`网页/节目.html`、`网页/官网.url`（本地 HTML、图片与 `.url` 快捷方式示例）；
   - `使用说明.txt`（不支持的扩展名，会进入「已忽略」计数，属正常现象）。
 
@@ -244,7 +260,7 @@ dist/
 - 所有导入内容保存在浏览器 **IndexedDB**（数据库 `stage-player-db` v1）：
   - `programs`：节目清单元数据（名称、类型、相对路径、大小、顺序、手动添加的网址等）；
   - `chunks`：文件内容按 **5MB 一片** 存储，主键为 `${programId}:${6 位补零序号}`，带 `programId` 索引；
-  - `meta`：`flowConfig`（暖场屏 / 开场屏 / 结束屏的标题、副标题、背景色、背景图、自定义 HTML，暖场顺序播放与倒计时、网格动画开关，暖场 / 开场 / 过场 / 结束角色音乐配置等，角色配置为 `programIds` 候选数组并兼容旧版 `programId`）与 `appState`（阶段、当前节目、进度、是否已关闭晚会、仅音轨设置、过场专属归属 `interludeOwnerId`）。节目元数据里还保存节目专属过场引用 `interludeIds`（启动恢复时会清理失效引用）。
+  - `meta`：`flowConfig`（暖场屏 / 开场屏 / 结束屏的标题、副标题、背景色、背景图、自定义 HTML，暖场顺序播放与倒计时、网格动画开关、ffmpeg 兜底开关 `ffmpegFallback`，暖场 / 开场 / 过场 / 结束角色音乐配置等，角色配置为 `programIds` 候选数组并兼容旧版 `programId`）与 `appState`（阶段、当前节目、进度、是否已关闭晚会、仅音轨设置、过场专属归属 `interludeOwnerId`）。节目元数据里还保存节目专属过场引用 `interludeIds`（启动恢复时会清理失效引用）。
 - 播放时按需读取分片；`assembleBlobFromChunks()` 逐片读取并拼成 Blob 后 `URL.createObjectURL`。导入、播放全程不会一次性把大文件读入内存。
 - **缓存与访问源（origin）绑定**：`https://user.github.io` 与 `http://127.0.0.1:4173`、不同仓库路径 / 域名之间互不相通，换域名或端口后需要重新导入。
 - 「缓存管理」分区（控制台顶部目录 → 缓存管理）：
@@ -264,6 +280,22 @@ dist/
 - 流式播放期间进度条只能拖到已缓冲的区间；播过并被清理的片段无法回拖（会提示）。需要任意拖动时可在「播放设置」里关闭流式开关（代价是 Blob 方式会把整个文件读入内存）。
 - 中小视频、所有音频、图片、HTML 始终走分片拼接 Blob 方式。
 - 实测：约 71MB 的 WebM 与碎片化 MP4 均走 MediaSource 流式播放，切换节目后 `src` 清空、objectURL 撤销；反复切换 20 次后页面 `audio` / `video` 元素数量与 JS 堆无明显增长。
+
+
+### 7. ffmpeg.wasm 视频兜底解析（实在没办法时）
+
+- **何时触发**：只有视频节目（`type === 'video'`）在浏览器原生 `<video>` 路径下加载元数据失败、解码报错或播放中途报错时才会触发；音频、图片、HTML、网页节目不走兜底。默认开启自动兜底（「播放设置 → ffmpeg 兜底解析」，配置项 `ffmpegFallback`，默认 `true`）。
+- **处理流程**：
+  1. 原生加载失败后，加载界面显示「正在加载 ffmpeg 解析器（首次约 31MB）…」，按需下载并初始化同源的 `ffmpeg/ffmpeg-worker.js`、`ffmpeg/ffmpeg-core.js`、`ffmpeg/ffmpeg-core.wasm`（单线程版 `@ffmpeg/core`，不依赖 SharedArrayBuffer / COOP-COEP，GitHub Pages 子路径下可直接使用）；之后再次使用直接复用已加载的核心。
+  2. 从 IndexedDB 分片拼出源文件写入 ffmpeg 虚拟文件系统，按以下参数在本机浏览器内转码（显示「ffmpeg 正在解析视频… N%」）：
+     - 普通视频：转为 **WebM（VP8 + Opus）**，`-vf scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2`（不放大，最长边限制在 1280×720 内），`libvpx` 1200k 实时档（`-deadline realtime -cpu-used 5`）；
+     - 「仅播放音轨」状态或 `audioOnly` 恢复时：只提取音轨为 **MP3**（`libmp3lame` 192k）。
+  3. 转码完成后用 `Blob + objectURL` 交给同一个 `<video>` 播放，保持原始起始时间（尽量接近）、音量、静音与输出设备设置；面板概览显示「正在播放（ffmpeg 解析）」。
+- **失败与手动重试**：若关闭了自动兜底，或自动兜底仍失败，错误界面会显示「**用 ffmpeg 解析播放**」按钮（`#err-ffmpeg`），点击可跳过原生重试直接再次用 ffmpeg 解析。错误文案会保留原生失败原因与 ffmpeg 失败摘要。
+- **取消与资源释放**：切换节目、停止、返回过场、清空缓存或关闭页面时，会通过 `AbortController` 中止任务并 `terminate()` 销毁 ffmpeg worker，停止 wasm 的 CPU 占用并释放内存；下次再触发时重新加载核心。
+- **不缓存转码结果**：转码输出只用于当前这次播放，不写回 IndexedDB；同一个视频再次播放且原生仍失败时会重新转码（如需反复播放，建议提前用桌面工具转成 MP4 H.264/AAC 或 WebM）。
+- **限制**：核心约 30.7MB，首次加载受网络影响；转码速度取决于视频长度、分辨率与设备 CPU（长视频可能明显慢于原速），接近 1GB 的超大视频可能因 wasm 内存不足失败；不支持 DRM / 加密视频。仅使用单线程核心以保证兼容性（多线程 `@ffmpeg/core-mt` 需要跨源隔离响应头，GitHub Pages 无法提供）。`@ffmpeg/ffmpeg` 会以 ES Module Web Worker 启动解析器，因此兜底功能需要浏览器支持 Module Worker（Chrome / Edge 80+、Firefox 114+、Safari 15+）；旧版 Firefox 仍可正常使用播放器本身，但视频原生失败时不会自动兜底（错误界面会给出提示与手动机会，同样受浏览器能力限制）。
+
 
 ---
 
@@ -286,7 +318,7 @@ dist/
 ├── styles/app.css              深色舞台样式 + 三模式悬浮窗 / 触屏优先样式（rem 相对单位，低配友好）
 ├── public/
 │   ├── .nojekyll               原样复制到 dist/
-│   └── stage-player-test-data.zip  测试数据集（简单 HTML / 视频 / 音乐 / 图片 / .url / 文件夹语法示例）
+│   └── stage-player-test-data.zip  测试数据集（简单 HTML / 视频 / 音乐 / 图片 / .url / 文件夹语法 / 自定义屏幕 / 专属过场 / AVI 兜底示例）
 ├── src/
 │   ├── main.ts                 应用入口：StageApp 状态机、导入编排、角色音乐协调（多候选随机）、快捷键、持久化
 │   ├── appTypes.ts             AppApi 接口（各 UI 模块与应用层的契约）
@@ -295,14 +327,14 @@ dist/
 │   ├── naming.ts               文件夹语法：数字前缀解析、中场休息名称识别
 │   ├── utils.ts                通用工具（特性检测、setSinkId、格式化、URL 规范化等）
 │   ├── storage/                IndexedDB 封装（idb.ts）与业务仓库（repository.ts：分片读写、拼接、清空、meta、配置清理）
-│   ├── importer/               文件夹扫描、语法排序、分片导入与回滚（folderImporter.ts）、解码能力检测与 MSE 探测（capability.ts）
-│   ├── player/                 节目播放器（playerManager.ts）与 MediaSource 流式播放（mediaSourceStream.ts）
+│   ├── importer/               文件夹扫描、语法排序、分片导入与回滚（folderImporter.ts）、压缩包解压（archiveImporter.ts：zip/tar/tar.gz）、解码能力检测与 MSE 探测（capability.ts）
+│   ├── player/                 节目播放器（playerManager.ts）、MediaSource 流式播放（mediaSourceStream.ts）、ffmpeg.wasm 兜底解析（ffmpegFallback.ts）
 │   ├── flow/                   角色音乐播放器（roleAudio.ts：单 audio、50ms 步进淡入淡出、试听、播完回调）
 │   └── ui/                     节目列表与阶段标记（programList.ts）、播放区视图（stage.ts）、
 │                               三模式舞台悬浮窗（panels.ts：简化条 / 详细概览 / 收起贴边、importPanel.ts / flowPanel.ts / settingsPanel.ts / cachePanel.ts）、
 │                               悬浮窗与贴边把手拖动及位置记忆（floatWindow.ts）、弹窗与轻提示（feedback.ts）、DOM 辅助（dom.ts）
 ├── scripts/
-│   ├── build.mjs               tsc 编译 → Rollup 打包 → 拷贝静态资源与 public/ 到 dist/
+│   ├── build.mjs               tsc 编译 → Rollup 打包（含 nodeResolve 与 ffmpeg worker）→ 拷贝核心与静态资源到 dist/
 │   └── serve.mjs               本地预览静态服务器
 └── .github/workflows/deploy.yml  构建并部署到 GitHub Pages
 ```
@@ -314,8 +346,10 @@ dist/
 - **缓存与 origin 绑定**，更换域名、端口或仓库路径后需要重新导入；清除浏览器站点数据会清空缓存（可请求持久化存储降低被自动清理的概率）。
 - **自动播放策略**：浏览器可能拦截无用户手势的音频/视频播放。开场屏会显示「点击任意处开启声音」，播放区会显示点击继续提示；首次点击后恢复播放。角色音乐音量调节属于静音/淡入淡出控制，不能绕过浏览器的自动播放限制。
 - **MediaSource 仅支持可顺序追加的封装**：`faststart`（`moov` 在文件开头）的 MP4 / 碎片化 MP4、WebM 可流式播放；`moov` 在文件末尾的 MP4、以及多数 MOV / MKV 无法流式初始化，此时会直接或自动回退为 Blob 方式。流式播放中不能回拖到已被清理的区间。
-- **MOV / MKV 支持有限**：取决于容器与编码，建议统一转为 MP4（H.264/AAC）或 WebM（VP8/VP9 + Vorbis/Opus）。
-- **Linux 开源版 Chromium / Firefox 的解码能力**依赖系统组件，某些格式会标记「可能不支持」并在播放时给出错误原因。
+- **MOV / MKV / AVI 等格式原生支持有限**：取决于容器与编码。原生无法播放时会自动交给内置 ffmpeg.wasm 兜底（见上一节），也可以提前转为 MP4（H.264/AAC）或 WebM（VP8/VP9 + Vorbis/Opus）。
+- **Linux 开源版 Chromium / Firefox 的解码能力**依赖系统组件，某些格式会标记「可能不支持」；视频播放失败时会自动用 ffmpeg.wasm 兜底，把原因与进度显示在加载界面。
+- **压缩包导入**只支持 `.zip` / `.tar` / `.tar.gz` / `.tgz`，不支持加密压缩包、RAR / 7z 与嵌套压缩包；旧浏览器没有 `DecompressionStream` 时回退纯 JS 解压，超大压缩包会占用较多内存。`.tar.gz` 需先整体解压为临时 TAR 再逐条读取。
+- **ffmpeg 兜底解析**首次需加载约 31MB 核心、转码耗时取决于视频长度与设备性能；输出不写回缓存，同一视频再次播放会重新转码。接近 1GB 的文件可能因 wasm 内存不足失败，建议提前转码。兜底依赖 ES Module Web Worker（Firefox 需 114+）。
 - **音频输出设备选择**（`setSinkId`）仅 Chromium 系桌面浏览器支持；Firefox 90+ 没有该接口，界面会显示「不支持切换输出设备」。设备名称可能因权限只显示为「输出设备」。
 - 网页型节目的内嵌（iframe）取决于目标站点的 `X-Frame-Options` / CSP 设置，对方禁止内嵌时请改用「跳转新窗口」。
 - 当前主要面向桌面大屏的**触屏与鼠标操作**（触屏优先样式，不依赖 hover、不依赖右键或拖拽排序）；未针对手机竖屏做专门布局（窄屏下控制台会自适应宽度与高度，但更适合横屏或大屏使用）。

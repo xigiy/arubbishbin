@@ -103,6 +103,8 @@ export interface FlowConfig {
   gridAnim: boolean;
   /** 大视频是否优先使用 MediaSource 分片流式播放（不支持或失败时自动回退 Blob） */
   useMSE: boolean;
+  /** 视频无法被浏览器直接播放时，是否自动用 ffmpeg.wasm 兜底解析（首次需加载约 31MB 核心） */
+  ffmpegFallback: boolean;
   /** 音频输出设备 ID；空字符串表示系统默认。浏览器不支持 setSinkId 时忽略 */
   audioOutputId: string;
 }
@@ -150,6 +152,16 @@ export interface PlayerSnapshot {
   seekLimited: boolean;
   hasPrev: boolean;
   hasNext: boolean;
+  /** 正在用 ffmpeg.wasm 兜底解析视频（加载核心 / 转码） */
+  fallbackActive: boolean;
+  /** ffmpeg 转码进度 0–1；-1 表示尚不可估计 */
+  fallbackProgress: number;
+  /** ffmpeg 当前阶段的中文说明（显示在加载界面） */
+  fallbackLabel: string;
+  /** 当前播放的是 ffmpeg 转换后的浏览器友好格式 */
+  fallbackUsed: boolean;
+  /** 视频播放失败且 ffmpeg 兜底可用，可手动点击「用 ffmpeg 解析播放」重试 */
+  fallbackRetryable: boolean;
 }
 
 export interface WebFormResult {

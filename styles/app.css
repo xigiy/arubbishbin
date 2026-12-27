@@ -1976,6 +1976,11 @@ h1, h2, h3, p { margin-top: 0; }
   letter-spacing: 0.06em;
   margin-top: 0.25rem;
 }
+.import-archive-btn {
+  min-height: 2.85rem;
+  font-size: 0.98rem;
+  margin-top: 0.6rem;
+}
 .import-current-hint { margin-top: 0.65rem; }
 .import-tips {
   margin: 0.3rem 0 0;

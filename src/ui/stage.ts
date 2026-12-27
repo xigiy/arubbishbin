@@ -106,6 +106,7 @@ export class StageView {
   private readonly loadingSub = byId('loading-sub');
   private readonly errorMessage = byId('error-message');
   private readonly errRetry = byId<HTMLButtonElement>('err-retry');
+  private readonly errFfmpeg = byId<HTMLButtonElement>('err-ffmpeg');
   private readonly errStop = byId<HTMLButtonElement>('err-stop');
 
   private readonly topbarType = byId('topbar-type');
@@ -166,6 +167,7 @@ export class StageView {
 
     // 错误状态
     this.errRetry.addEventListener('click', () => this.app.retryCurrent());
+    this.errFfmpeg.addEventListener('click', () => this.app.retryWithFFmpeg());
     this.errStop.addEventListener('click', () => this.app.stopCurrent());
 
     // 开场屏音量与静音小控件
@@ -438,13 +440,23 @@ export class StageView {
 
     this.setHidden(this.loadingView, !loading);
     if (loading) {
-      setText(this.loadingText, '正在加载节目…');
-      setText(this.loadingSub, current ? `${TYPE_LABEL[current.type]} · ${current.name}` : '');
+      if (snap.fallbackActive) {
+        setText(this.loadingText, snap.fallbackLabel || '正在用 ffmpeg 解析视频…');
+        const pct = snap.fallbackProgress >= 0 && snap.fallbackProgress < 1
+          ? ` · 进度 ${Math.round(snap.fallbackProgress * 100)}%`
+          : '';
+        setText(this.loadingSub, `${current ? current.name + ' · ' : ''}浏览器无法直接播放，正在用 ffmpeg 兜底解析${pct}（首次约需加载 31MB 解析器）`);
+      } else {
+        setText(this.loadingText, '正在加载节目…');
+        setText(this.loadingSub, current ? `${TYPE_LABEL[current.type]} · ${current.name}` : '');
+      }
       // 加载大文件可能稍慢，顺手刷新一次提示文字（不显示进度条，避免依赖额外读取）
     }
 
     this.setHidden(this.errorView, !error);
     if (error) setText(this.errorMessage, error);
+    // 视频失败后提供手动 ffmpeg 解析入口（关闭自动兜底或自动兜底失败后仍可手动重试）
+    this.setHidden(this.errFfmpeg, !(!!error && snap.fallbackRetryable));
 
     const audioActive = showContent && kind === 'audio';
     const videoActive = showContent && kind === 'video';

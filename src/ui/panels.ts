@@ -298,7 +298,7 @@ export class PanelManager {
     let miniTitle = '舞台播放器';
     let miniSub = '未导入节目';
     let currentTitle = '暂无节目';
-    let currentPath = '先导入文件夹或添加网页节目';
+    let currentPath = '先导入文件夹或压缩包，或添加网页节目';
     let progressText = '--:-- / --:--';
     let progressPct = 0;
     let volumeText = '音量 —';
@@ -316,7 +316,7 @@ export class PanelManager {
       stateText = '等待导入';
       miniSub = '未导入节目，点击「详细」导入';
       playAction = 'import';
-      playLabel = '导入文件夹';
+      playLabel = '导入素材';
       playGlyph = '＋';
     } else if (stage === 'WARMUP') {
       const ui = app.getWarmupUi();
@@ -369,17 +369,19 @@ export class PanelManager {
         currentTitle = '—';
         currentPath = '';
       } else {
-        if (snap.loading) stateText = '加载中…';
+        if (snap.loading) stateText = snap.fallbackActive ? 'ffmpeg 解析中…' : '加载中…';
         else if (snap.error) stateText = '播放失败';
         else if (snap.blocked) stateText = '等待点击继续';
         else if (!mediaActive) stateText = current.type === 'image' ? '图片展示中' : current.type === 'html' ? 'HTML 展示中' : '网页展示中';
         else if (snap.ended) stateText = '已播完';
         else if (snap.paused) stateText = '已暂停';
-        else stateText = '正在播放';
+        else stateText = snap.fallbackUsed ? '正在播放（ffmpeg 解析）' : '正在播放';
 
         miniTitle = name;
         miniSub = snap.loading
-          ? `${typeLabel} · 加载中…`
+          ? (snap.fallbackActive
+            ? `${typeLabel} · ffmpeg 解析中${snap.fallbackProgress > 0 && snap.fallbackProgress < 1 ? ' ' + Math.round(snap.fallbackProgress * 100) + '%' : '…'}`
+            : `${typeLabel} · 加载中…`)
           : snap.error
             ? `${typeLabel} · 播放失败`
             : (mediaReady && duration > 0
@@ -458,7 +460,7 @@ export class PanelManager {
     this.mini.play.disabled = !playAction;
     setText(this.mini.play, playGlyph);
     const playHint = playAction === 'import'
-      ? '导入文件夹'
+      ? '导入文件夹或压缩包'
       : playAction === 'start'
         ? `${playLabel}（空格）`
         : playAction === 'toggle'

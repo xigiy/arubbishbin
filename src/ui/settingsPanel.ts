@@ -3,6 +3,7 @@
 import type { AppApi } from '../appTypes';
 import { MSE_MIN_BYTES } from '../constants';
 import { isMseSupported } from '../importer/capability';
+import { isFFmpegSupported } from '../player/ffmpegFallback';
 import { canUseSetSinkId, formatBytes, listAudioOutputs } from '../utils';
 import { E } from './dom';
 import type { PanelController } from './panels';
@@ -10,6 +11,7 @@ import type { PanelController } from './panels';
 export function renderSettingsPanel(app: AppApi, body: HTMLElement): PanelController {
   const cfg = app.getConfig();
   const mseSupported = isMseSupported();
+  const ffmpegSupported = isFFmpegSupported();
 
   body.appendChild(E('div', { class: 'panel-intro' },
     E('p', { class: 'panel-intro-text', text: '这里控制播放引擎的兼容性开关与声音输出设备。改动即时生效并保存在本机。' })
@@ -41,6 +43,36 @@ export function renderSettingsPanel(app: AppApi, body: HTMLElement): PanelContro
     E('p', { class: 'panel-section-desc panel-section-desc-small', text: '说明：MediaSource 只支持顺序追加的封装（如 faststart 的 MP4、WebM）。流式播放中进度条只能拖动到已缓冲的区间；需要任意拖动大进度时，可关闭此开关改用 Blob 方式（会占用约等于文件大小的内存）。MOV / MKV 等通常无法流式播放，会自动回退或给出错误提示。' })
   );
   body.appendChild(mseSection);
+
+  // ------------------------------------------------------------ ffmpeg.wasm 兜底解析
+  const ffmpegCheckbox = E('input', {
+    type: 'checkbox',
+    id: 'settings-ffmpeg-fallback',
+    checked: cfg.ffmpegFallback,
+    disabled: !ffmpegSupported,
+    onChange: (ev: Event) => {
+      const on = (ev.target as HTMLInputElement).checked;
+      app.updateConfig({ ffmpegFallback: on });
+      app.toast(on
+        ? '已开启 ffmpeg 兜底解析（视频无法原生播放时自动生效）'
+        : '已关闭自动 ffmpeg 兜底解析；播放失败时仍可在错误界面点「用 ffmpeg 解析播放」', 'info');
+    },
+  }) as HTMLInputElement;
+
+  const ffmpegSection = E('section', { class: 'panel-section' },
+    E('h3', { class: 'panel-section-title', text: 'ffmpeg 兜底解析（视频实在无法播放时）' }),
+    E('label', { class: 'check-row', for: 'settings-ffmpeg-fallback' },
+      ffmpegCheckbox,
+      E('span', { class: 'check-row-title', text: '视频无法被浏览器直接播放时，自动用内置 ffmpeg.wasm 解析并转码（推荐开启）' })
+    ),
+    E('p', { class: 'panel-section-desc', text: '只有在原生 <video> 加载或解码失败后才会触发：按需加载 ffmpeg.wasm 核心（@ffmpeg/ffmpeg + 单线程 @ffmpeg/core，首次约 31MB，之后由浏览器缓存），把视频转成 WebM（VP8 + Opus，最长边 1280×720）或仅提取音轨为 MP3，再交给浏览器播放。转码完全在本机浏览器内完成，不会上传文件；耗时取决于视频长度与设备性能。' }),
+    E('div', { class: 'status-line' },
+      E('span', { class: 'status-badge ' + (ffmpegSupported ? 'status-ok' : 'status-warn'), text: ffmpegSupported ? '当前浏览器支持 WebAssembly 与 Worker' : '当前浏览器不支持 ffmpeg 兜底解析' }),
+      E('span', { class: 'status-note', text: ffmpegSupported ? '关闭后不会自动触发，错误界面仍可手动点「用 ffmpeg 解析播放」。' : '需要 WebAssembly 与 Web Worker；视频失败时只显示错误提示。' })
+    ),
+    E('p', { class: 'panel-section-desc panel-section-desc-small', text: '说明：这是「实在没办法」时的兜底方案——首次加载 31MB 核心需要一点时间，转码也比较吃 CPU，长视频可能明显慢于原速；切换节目或返回过场会立即终止转码。接近 1GB 的超大视频可能因内存不足失败，建议提前转为 MP4（H.264/AAC）或 WebM。若「仅播放音轨」开启时触发，会直接提取为 MP3。' })
+  );
+  body.appendChild(ffmpegSection);
 
   // ------------------------------------------------------------ 音频输出设备
   const outputSection = E('section', { class: 'panel-section' },

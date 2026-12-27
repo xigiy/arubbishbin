@@ -20,7 +20,7 @@ export const DB_NAME = 'stage-player-db';
 export const DB_VERSION = 1;
 
 export const AUDIO_EXTS = ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac'];
-export const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'mkv'];
+export const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'mkv', 'avi', 'flv', 'wmv', 'm4v', 'mpg', 'mpeg', 'ts', '3gp'];
 export const HTML_EXTS = ['html', 'htm'];
 export const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
 export const WEB_SHORTCUT_EXTS = ['url'];
@@ -54,6 +54,14 @@ export function blobMimeFor(type: ProgramType, ext: string): string {
       case 'webm': return 'video/webm';
       case 'mov': return 'video/quicktime';
       case 'mkv': return 'video/x-matroska';
+      case 'avi': return 'video/x-msvideo';
+      case 'flv': return 'video/x-flv';
+      case 'wmv': return 'video/x-ms-wmv';
+      case 'm4v': return 'video/mp4';
+      case 'mpg':
+      case 'mpeg': return 'video/mpeg';
+      case 'ts': return 'video/mp2t';
+      case '3gp': return 'video/3gpp';
       default: return 'application/octet-stream';
     }
   }
@@ -180,6 +188,7 @@ export function createDefaultFlowConfig(): FlowConfig {
     autoplayNext: false,
     gridAnim: true,
     useMSE: true,
+    ffmpegFallback: true,
     audioOutputId: '',
   };
 }
@@ -252,6 +261,7 @@ export function normalizeFlowConfig(raw: any): FlowConfig {
     autoplayNext: bool(r.autoplayNext, d.autoplayNext),
     gridAnim: bool(r.gridAnim, d.gridAnim),
     useMSE: bool(r.useMSE, d.useMSE),
+    ffmpegFallback: bool(r.ffmpegFallback, d.ffmpegFallback),
     audioOutputId: str(r.audioOutputId, d.audioOutputId),
   };
 }

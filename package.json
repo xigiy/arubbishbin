@@ -2,7 +2,7 @@
   "name": "stage-player",
   "version": "1.0.0",
   "private": true,
-  "description": "文件夹驱动的舞台播放器：用于联欢会与晚会的节目播放、开场屏、过场与结束屏。",
+  "description": "文件夹与压缩包驱动的舞台播放器：用于联欢会与晚会的节目播放、暖场屏、开场屏、过场与结束屏。",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -10,7 +10,13 @@
     "preview": "node scripts/serve.mjs"
   },
   "devDependencies": {
+    "@ffmpeg/core": "0.12.10",
+    "@rollup/plugin-node-resolve": "^16.1.0",
     "rollup": "^2.79.2",
     "typescript": "^5.4.5"
+  },
+  "dependencies": {
+    "@ffmpeg/ffmpeg": "0.12.15",
+    "fflate": "0.8.4"
   }
 }

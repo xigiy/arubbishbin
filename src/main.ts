@@ -39,7 +39,8 @@ import * as repo from './storage/repository';
 import { assembleBlobFromChunks, sanitizeProgramInterludes } from './storage/repository';
 import { detectSupport } from './importer/capability';
 import { importItems, scanFolderFiles } from './importer/folderImporter';
-import type { ImportResult } from './importer/folderImporter';
+import type { ImportInput, ImportResult } from './importer/folderImporter';
+import { extractArchive } from './importer/archiveImporter';
 import { ProgramPlayer } from './player/playerManager';
 import type { PlayerCallbacks } from './player/playerManager';
 import { RoleAudioPlayer } from './flow/roleAudio';
@@ -100,6 +101,8 @@ class StageApp implements AppApi {
 
   // DOM
   private folderInput!: HTMLInputElement;
+  private archiveInput!: HTMLInputElement;
+  private folderPickerSupported = true;
   private importOverlay!: HTMLElement;
   private importFileEl!: HTMLElement;
   private importCountEl!: HTMLElement;
@@ -174,6 +177,8 @@ class StageApp implements AppApi {
 
   private cacheElements(): void {
     this.folderInput = byId<HTMLInputElement>('folder-input');
+    this.archiveInput = byId<HTMLInputElement>('archive-input');
+    this.folderPickerSupported = typeof (this.folderInput as any).webkitdirectory !== 'undefined' || 'webkitdirectory' in this.folderInput;
     this.importOverlay = byId('import-overlay');
     this.importFileEl = byId('import-file');
     this.importCountEl = byId('import-count');
@@ -198,6 +203,12 @@ class StageApp implements AppApi {
       // 清空 value 以便下次选择同一文件夹也能触发 change；File 对象仍保留 webkitRelativePath
       this.folderInput.value = '';
       void this.handleImportFiles(files);
+    });
+    this.archiveInput.addEventListener('change', () => {
+      const list = this.archiveInput.files;
+      const file = list && list.length ? list.item(0) : null;
+      this.archiveInput.value = '';
+      if (file) void this.handleImportArchive(file);
     });
     this.importCancelBtn.addEventListener('click', () => {
       this.importCancel = true;
@@ -327,6 +338,7 @@ class StageApp implements AppApi {
         audioOnly: current.type === 'video' ? this.audioOnly : false,
         useMSE: this.config.useMSE,
         outputId: this.config.audioOutputId,
+        ffmpegFallback: this.config.ffmpegFallback,
       });
       return;
     }
@@ -608,9 +620,31 @@ class StageApp implements AppApi {
 
   // ================================================================ AppApi：阶段与播放控制
 
-  triggerImport(): void {
+  /** 触发导入：folder = 选择文件夹（默认，不支持时自动回退压缩包）；archive = 选择压缩包 */
+  triggerImport(source: 'folder' | 'archive' = 'folder'): void {
     if (this.importing) return;
-    try { this.folderInput.click(); } catch (err) { this.toast('无法打开文件夹选择框：' + errMessage(err), 'error'); }
+    const useArchive = source === 'archive' || !this.folderPickerSupported;
+    if (source === 'folder' && !this.folderPickerSupported) {
+      this.toast('当前浏览器不支持选择文件夹，已改为选择压缩包导入（支持 .zip / .tar / .tar.gz / .tgz）。', 'info', 5200);
+    }
+    try {
+      if (useArchive) this.archiveInput.click();
+      else this.folderInput.click();
+    } catch (err) {
+      this.toast((useArchive ? '无法打开压缩包选择框：' : '无法打开文件夹选择框：') + errMessage(err), 'error');
+    }
+  }
+
+  isFolderImportSupported(): boolean {
+    return this.folderPickerSupported;
+  }
+
+  /** 错误界面手动触发：让 ffmpeg.wasm 解析当前视频 */
+  retryWithFFmpeg(): void {
+    if (this.stage !== 'PLAYING') return;
+    const program = this.getCurrentProgram();
+    if (!program || program.type !== 'video') return;
+    this.player.retryWithFFmpeg();
   }
 
   /** 暖场屏 → 开场屏（淡出暖场音乐，开始开场音乐） */
@@ -716,6 +750,7 @@ class StageApp implements AppApi {
         audioOnly: program.type === 'video' ? this.audioOnly : false,
         useMSE: this.config.useMSE,
         outputId: this.config.audioOutputId,
+        ffmpegFallback: this.config.ffmpegFallback,
       });
     } catch (err) {
       // ProgramPlayer 内部已把错误转成 error 状态；这里只记录日志
@@ -1784,13 +1819,63 @@ class StageApp implements AppApi {
 
   // ================================================================ 导入
 
+  /** 文件夹选择导入（webkitdirectory） */
   private async handleImportFiles(files: File[]): Promise<void> {
     if (this.importing || this.clearing) return;
     if (!files.length) return;
     this.importing = true;
     try {
+      await this.importEntries(files);
+    } finally {
+      this.importing = false;
+    }
+  }
+
+  /** 压缩包导入（文件夹选择的兜底）：先解压为带路径的文件，再走同一套扫描 / 写入流程 */
+  private async handleImportArchive(file: File): Promise<void> {
+    if (this.importing || this.clearing) return;
+    this.importing = true;
+    this.importCancel = false;
+    try {
+      this.prepareImportOverlay(1);
+      let extracted;
+      try {
+        extracted = await extractArchive(file, {
+          onProgress: (p) => this.updateImportOverlay(p),
+          isCancelled: () => this.importCancel,
+        });
+      } catch (err) {
+        this.hideImportOverlay();
+        this.toast('压缩包解压失败：' + errMessage(err), 'error', 7000);
+        return;
+      }
+      if (extracted.cancelled || this.importCancel) {
+        this.hideImportOverlay();
+        this.toast('已取消导入，本次未写入任何内容。', 'info', 3600);
+        return;
+      }
+      if (extracted.skipped > 0) {
+        this.toast(`压缩包内有 ${extracted.skipped} 个条目无法解压（加密、不支持的压缩方式或已损坏），已跳过。`, 'warn', 4600);
+      }
+      if (!extracted.entries.length) {
+        this.hideImportOverlay();
+        this.toast('压缩包内没有可导入的文件。支持 .zip / .tar / .tar.gz / .tgz，且文件名需为受支持的音视频、HTML、图片或 .url。', 'warn', 6000);
+        return;
+      }
+      await this.importEntries(extracted.entries);
+    } finally {
+      this.hideImportOverlay();
+      this.importing = false;
+    }
+  }
+
+  /** 扫描并写入：文件夹与压缩包共用 */
+  private async importEntries(inputs: ImportInput[]): Promise<void> {
+    try {
+      // 扫描期间先隐藏解压进度窗（压缩包路径），避免误以为已经写入
+      this.hideImportOverlay();
       // 第一遍：仅扫描文件名/大小与 .url 文本
-      const scan = await scanFolderFiles(files);
+      const scan = await scanFolderFiles(inputs);
       if (!scan.items.length) {
         this.toast('没有找到可导入的文件。支持音频、视频、HTML、图片与 .url 快捷方式。', 'warn', 5600);
         return;
@@ -1945,8 +2030,6 @@ class StageApp implements AppApi {
     } catch (err) {
       console.error(err);
       this.toast('导入失败：' + errMessage(err), 'error', 7000);
-    } finally {
-      this.importing = false;
     }
   }
 
