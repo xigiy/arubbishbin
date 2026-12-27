@@ -63,6 +63,8 @@ export interface AppApi {
   getStage(): Stage;
   hasPrograms(): boolean;
   getCurrentProgram(): Program | null;
+  /** 当前高亮位置：演出中为正在播放的节目；过场中为上一个 / 下一个箭头选中的待播节目；其他阶段为 null */
+  getCursorProgram(): Program | null;
   /** 结束屏点击「关闭晚会」后的黑屏状态 */
   isEndingClosed(): boolean;
   getSnapshot(): PlayerSnapshot;
@@ -85,6 +87,9 @@ export interface AppApi {
   getOpeningHtmlUrl(): string | null;
   getWarmupHtmlUrl(): string | null;
   getEndingHtmlUrl(): string | null;
+  getInterludeHtmlUrl(): string | null;
+  /** 解析屏幕标题 / 副标题中的占位符（%节目名% 等） */
+  renderText(template: string): string;
   /** 节目专属过场音乐候选（来自节目文件夹内标记子文件夹/标记前缀文件） */
   getProgramInterludes(programId: string): Program[];
   getPreviewRole(): RoleName | null;

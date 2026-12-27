@@ -46,7 +46,9 @@ export class ProgramList {
         else groups.push({ name: p.group, items: [p] });
       }
 
-      const currentId = this.app.getStage() === 'PLAYING' && this.app.getCurrentProgram() ? this.app.getCurrentProgram()!.id : null;
+      const cursor = this.app.getCursorProgram();
+      const cursorId = cursor ? cursor.id : null;
+      const cursorStage = this.app.getStage();
       let displayIndex = 0;
 
       if (this.summaryEl) {
@@ -66,7 +68,7 @@ export class ProgramList {
 
         for (let i = 0; i < group.items.length; i++) {
           displayIndex++;
-          section.appendChild(this.buildRow(group.items[i], displayIndex, currentId));
+          section.appendChild(this.buildRow(group.items[i], displayIndex, cursorId, cursorStage === 'INTERLUDE'));
         }
         this.container.appendChild(section);
       }
@@ -128,8 +130,9 @@ export class ProgramList {
     return `${pool[0].name} 等 ${pool.length} 首`;
   }
 
-  private buildRow(p: Program, displayIndex: number, currentId: string | null): HTMLElement {
-    const isCurrent = currentId === p.id;
+  private buildRow(p: Program, displayIndex: number, cursorId: string | null, isInterludeCursor = false): HTMLElement {
+    const isCurrent = cursorId === p.id;
+    const isCursor = isCurrent && isInterludeCursor;
     const support = this.app.getSupport(p);
     const roleLabels = this.app.getRoleLabels(p.id);
     const isMedia = p.type === 'audio' || p.type === 'video';
@@ -159,6 +162,13 @@ export class ProgramList {
     } else if (p.type === 'html') {
       metaLine.appendChild(E('span', { class: 'mini-tag', text: 'iframe 沙箱' }));
     }
+    if (isCursor) {
+      metaLine.appendChild(E('span', {
+        class: 'mini-tag mini-tag-cursor',
+        title: '过场屏当前位置：按「下一个」开始播放该节目，按「上一个」移到上一节目',
+        text: '当前位置 · 下一个播放',
+      }));
+    }
     const interludes = isMedia ? this.app.getProgramInterludes(p.id) : [];
     if (interludes.length) {
       metaLine.appendChild(E('span', {
@@ -173,7 +183,9 @@ export class ProgramList {
     const mainBtn = E('button', {
       class: 'program-main',
       type: 'button',
-      title: `点击播放${isCurrent ? '（当前节目）' : ''}：${p.relativePath}`,
+      title: isCursor
+        ? `当前位置（下一个播放）：${p.relativePath}；点击直接开始播放`
+        : `点击播放${isCurrent ? '（当前节目）' : ''}：${p.relativePath}`,
       'aria-label': `播放节目 ${p.name}`,
       onClick: () => this.app.playProgram(p.id),
     },
@@ -222,7 +234,7 @@ export class ProgramList {
       }, '删')
     );
 
-    return E('div', { class: 'program-row' + (isCurrent ? ' is-current' : ''), 'data-program-id': p.id }, mainBtn, actions);
+    return E('div', { class: 'program-row' + (isCurrent ? ' is-current' : '') + (isCursor ? ' is-cursor' : ''), 'data-program-id': p.id }, mainBtn, actions);
   }
 }
 

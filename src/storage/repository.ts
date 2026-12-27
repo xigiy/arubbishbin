@@ -258,6 +258,20 @@ export function sanitizeFlowConfig(config: FlowConfig, programs: Program[]): boo
       changed = true;
     }
   }
+  if (config.interludeBgImageId) {
+    const p = byId.get(config.interludeBgImageId);
+    if (!p || p.type !== 'image') {
+      config.interludeBgImageId = null;
+      changed = true;
+    }
+  }
+  if (config.interludeHtmlId) {
+    const p = byId.get(config.interludeHtmlId);
+    if (!p || p.type !== 'html') {
+      config.interludeHtmlId = null;
+      changed = true;
+    }
+  }
   return changed;
 }
 

@@ -77,6 +77,14 @@ export interface FlowConfig {
   /** 高级选项：以已导入的 HTML 文件作为开场屏内容（优先于默认标题/背景图） */
   openingHtmlId: string | null;
 
+  /** 过场屏：标题留空时沿用开场屏主标题；支持 %节目名% 等占位符 */
+  interludeTitle: string;
+  interludeSubtitle: string;
+  interludeBgColor: string;
+  interludeBgImageId: string | null;
+  /** 高级选项：以已导入的 HTML 文件作为过场屏内容 */
+  interludeHtmlId: string | null;
+
   endingTitle: string;
   endingSubtitle: string;
   endingBgColor: string;
@@ -121,6 +129,8 @@ export interface PersistedState {
   audioOnly: boolean;
   /** 当前过场音乐是否来自刚结束节目的专属过场配置（节目 id） */
   interludeOwnerId?: string | null;
+  /** 过场阶段的「当前位置」节目 id（由上一个 / 下一个箭头移动） */
+  pendingProgramId?: string | null;
 }
 
 /** 单个表单式控制台内的分区（也是滚动定位的锚点） */

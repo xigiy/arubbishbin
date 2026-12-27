@@ -26,7 +26,10 @@ export class StageView {
   private readonly stageNote = byId('stage-note');
 
   // 过场 / 覆盖层
+  private readonly interludeBg = byId('interlude-bg');
+  private readonly interludeFrame = byId<HTMLIFrameElement>('interlude-html-frame');
   private readonly interludeTitle = byId('interlude-title');
+  private readonly interludeSubtitle = byId('interlude-subtitle');
   private readonly warmupBg = byId('warmup-bg');
   private readonly warmupFrame = byId<HTMLIFrameElement>('warmup-html-frame');
   private readonly warmupTitle = byId('warmup-title');
@@ -117,6 +120,7 @@ export class StageView {
 
   private openingFrameUrl: string | null = null;
   private warmupFrameUrl: string | null = null;
+  private interludeFrameUrl: string | null = null;
   private endingFrameUrl: string | null = null;
   private lastTopbarKey = '';
   private topbarTimer: number | null = null;
@@ -226,14 +230,13 @@ export class StageView {
     // 结束晚会按钮：播放区 / 过场中常驻
     toggleClass(this.endShowBtn, 'is-visible', hasPrograms && (stage === 'PLAYING' || stage === 'INTERLUDE'));
 
-    // 过场画面
-    if (interludeVisible) setText(this.interludeTitle, config.openingTitle || ' ');
+    // 过场屏（标题 / 副标题 / 背景 / 可选自定义 HTML）
+    this.renderInterludeOverlay(config, interludeVisible);
 
     // 暖场屏 / 开场屏 / 结束屏覆盖层（用 opacity 过渡，不重建 DOM）
     this.renderWarmupOverlay(config, warmupVisible);
     this.renderOpeningOverlay(config, openingVisible);
     this.renderEndingOverlay(config, endingVisible);
-    this.interludeTitle.textContent = config.openingTitle || ' ';
 
     // 播放区内容与控件
     this.renderPlayer(stage, snap, current, playerVisible);
@@ -283,6 +286,32 @@ export class StageView {
     }
   }
 
+  private renderInterludeOverlay(config: ReturnType<AppApi['getConfig']>, visible: boolean): void {
+    const htmlId = config.interludeHtmlId;
+    const htmlUrl = htmlId ? this.app.getInterludeHtmlUrl() : null;
+    const isHtmlMode = visible && !!htmlId && !!htmlUrl;
+    toggleClass(this.interludeScreen, 'is-html-mode', isHtmlMode);
+
+    const imageId = config.interludeBgImageId;
+    const imageUrl = imageId ? this.app.getImageUrlFor(imageId) : null;
+    this.applyOverlayBg(this.interludeBg, config.interludeBgColor || '#0e0f18', imageUrl);
+
+    const title = this.app.renderText(config.interludeTitle || config.openingTitle);
+    const subtitle = this.app.renderText(config.interludeSubtitle || '请稍候片刻');
+    setText(this.interludeTitle, title || ' ');
+    setText(this.interludeSubtitle, subtitle || ' ');
+
+    if (isHtmlMode && htmlUrl) {
+      if (this.interludeFrameUrl !== htmlUrl) {
+        this.interludeFrameUrl = htmlUrl;
+        this.interludeFrame.src = htmlUrl;
+      }
+    } else if (this.interludeFrameUrl !== null) {
+      this.interludeFrameUrl = null;
+      this.interludeFrame.src = 'about:blank';
+    }
+  }
+
   private renderWarmupOverlay(config: ReturnType<AppApi['getConfig']>, visible: boolean): void {
     toggleClass(this.warmupOverlay, 'is-hidden', !visible);
     this.warmupOverlay.setAttribute('aria-hidden', visible ? 'false' : 'true');
@@ -294,8 +323,8 @@ export class StageView {
 
     const imageUrl = config.warmupBgImageId ? this.app.getImageUrlFor(config.warmupBgImageId) : null;
     this.applyOverlayBg(this.warmupBg, config.warmupBgColor, imageUrl);
-    setText(this.warmupTitle, config.warmupTitle || ' ');
-    setText(this.warmupSubtitle, config.warmupSubtitle || ' ');
+    setText(this.warmupTitle, this.app.renderText(config.warmupTitle) || ' ');
+    setText(this.warmupSubtitle, this.app.renderText(config.warmupSubtitle) || ' ');
     setText(this.warmupKicker, '暖 场');
 
     if (isHtmlMode && htmlUrl) {
@@ -358,8 +387,8 @@ export class StageView {
     const imageUrl = imageId ? this.app.getImageUrlFor(imageId) : null;
     this.applyOverlayBg(this.openingBg, config.openingBgColor, imageUrl);
 
-    setText(this.openingTitle, config.openingTitle || ' ');
-    setText(this.openingSubtitle, config.openingSubtitle || ' ');
+    setText(this.openingTitle, this.app.renderText(config.openingTitle) || ' ');
+    setText(this.openingSubtitle, this.app.renderText(config.openingSubtitle) || ' ');
 
     // 自定义 HTML 开场内容：仅在开场屏可见时挂载 iframe；隐藏时卸载以停止其中动画/声音
     if (isHtmlMode && htmlUrl) {
@@ -395,8 +424,8 @@ export class StageView {
     const imageId = config.endingBgImageId;
     const imageUrl = imageId ? this.app.getImageUrlFor(imageId) : null;
     this.applyOverlayBg(this.endingBg, config.endingBgColor, imageUrl);
-    setText(this.endingTitle, config.endingTitle || ' ');
-    setText(this.endingSubtitle, config.endingSubtitle || ' ');
+    setText(this.endingTitle, this.app.renderText(config.endingTitle) || ' ');
+    setText(this.endingSubtitle, this.app.renderText(config.endingSubtitle) || ' ');
 
     const htmlId = config.endingHtmlId;
     const htmlUrl = htmlId ? this.app.getEndingHtmlUrl() : null;

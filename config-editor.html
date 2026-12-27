@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0c12">
+  <title>配置编辑器与屏幕配置教程 · 舞台播放器</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      --bg: #0b0c12;
+      --panel: #12141e;
+      --panel-2: #171a26;
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #eef0f6;
+      --muted: #a6abba;
+      --dim: #7d8394;
+      --gold: #e9b75c;
+      --gold-soft: rgba(233, 183, 92, 0.14);
+      --blue: #a7cdea;
+      --ok: #8fd8a8;
+      --warn: #f2c879;
+      --err: #f29b9b;
+      --radius: 0.75rem;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      background:
+        radial-gradient(1200px 600px at 15% -10%, rgba(233, 183, 92, 0.08), transparent 60%),
+        radial-gradient(900px 500px at 100% 0%, rgba(110, 168, 216, 0.08), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      touch-action: manipulation;
+    }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    code { background: rgba(255, 255, 255, 0.07); border: 1px solid var(--border); border-radius: 0.3rem; padding: 0.05rem 0.35rem; font-size: 0.88em; color: #f3d79e; }
+    pre {
+      margin: 0.7rem 0;
+      padding: 0.9rem 1rem;
+      background: #0d0f17;
+      border: 1px solid var(--border);
+      border-radius: 0.55rem;
+      overflow: auto;
+      font-size: 0.86rem;
+      line-height: 1.6;
+      color: #dfe4f0;
+      white-space: pre;
+    }
+    h1, h2, h3 { margin: 0; line-height: 1.35; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem 1rem;
+      padding: 0.7rem 1.2rem;
+      background: rgba(11, 12, 18, 0.94);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; }
+    .brand-title { font-weight: 700; letter-spacing: 0.08em; font-size: 1rem; color: var(--gold); }
+    .brand-sub { color: var(--dim); font-size: 0.78rem; letter-spacing: 0.06em; }
+    .top-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-left: auto; }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 1rem;
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 1rem 1.2rem 2.2rem;
+      align-items: start;
+    }
+    @media (max-width: 1080px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+    .card {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent), var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.05rem;
+      margin-bottom: 1rem;
+    }
+    .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem; }
+    .card-title { font-size: 1.05rem; font-weight: 700; letter-spacing: 0.04em; }
+    .card-desc { color: var(--muted); font-size: 0.87rem; margin: 0.15rem 0 0.7rem; }
+    .step {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 1.9rem;
+      height: 1.55rem;
+      padding: 0 0.4rem;
+      border-radius: 0.35rem;
+      border: 1px solid rgba(233, 183, 92, 0.4);
+      color: var(--gold);
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      background: var(--gold-soft);
+    }
+    .btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      min-height: 2.35rem;
+      padding: 0.45rem 0.85rem;
+      border-radius: 0.5rem;
+      border: 1px solid var(--border-strong);
+      background: var(--panel-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.86rem;
+      cursor: pointer;
+      touch-action: manipulation;
+      text-decoration: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .btn:hover { text-decoration: none; border-color: rgba(255, 255, 255, 0.34); }
+    .btn:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .btn-primary { background: linear-gradient(180deg, #f2c66f, #d9a648); color: #1a1305; border-color: #f2c66f; font-weight: 700; }
+    .btn-primary:hover { border-color: #ffe0a2; }
+    .btn-ghost { background: transparent; }
+    .btn-small { min-height: 2rem; padding: 0.3rem 0.65rem; font-size: 0.8rem; }
+    .field { display: flex; flex-direction: column; gap: 0.28rem; margin: 0.62rem 0; }
+    .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem 0.75rem; }
+    @media (max-width: 720px) { .field-row { grid-template-columns: minmax(0, 1fr); } }
+    .field-label { color: var(--muted); font-size: 0.8rem; letter-spacing: 0.03em; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+    .field-key { color: var(--dim); font-size: 0.72rem; font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .text-input, .select-input, .color-input {
+      width: 100%;
+      min-height: 2.5rem;
+      padding: 0.5rem 0.65rem;
+      background: #0d0f17;
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 0.45rem;
+      font: inherit;
+      font-size: 0.92rem;
+    }
+    .color-wrap { display: flex; align-items: center; gap: 0.5rem; }
+    .color-input { width: 3.2rem; padding: 0.15rem; cursor: pointer; flex: none; }
+    .color-code { color: var(--dim); font-size: 0.82rem; font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .check-row { display: flex; align-items: flex-start; gap: 0.55rem; margin: 0.55rem 0; color: var(--text); font-size: 0.9rem; cursor: pointer; }
+    .check-row input[type="checkbox"] { width: 1.2rem; height: 1.2rem; margin-top: 0.18rem; accent-color: #d9a648; flex: none; }
+    .hint { color: var(--dim); font-size: 0.79rem; margin: 0.15rem 0 0; }
+    .placeholder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.35rem 0 0.2rem; }
+    .chip-btn {
+      appearance: none;
+      min-height: 1.95rem;
+      padding: 0.18rem 0.55rem;
+      border-radius: 999px;
+      border: 1px solid rgba(110, 168, 216, 0.45);
+      background: rgba(110, 168, 216, 0.12);
+      color: var(--blue);
+      font: inherit;
+      font-size: 0.76rem;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .chip-btn:hover { background: rgba(110, 168, 216, 0.22); }
+    details { border: 1px dashed var(--border); border-radius: 0.5rem; padding: 0.55rem 0.65rem; margin: 0.6rem 0; background: rgba(255, 255, 255, 0.015); }
+    summary { cursor: pointer; color: var(--muted); font-size: 0.84rem; padding: 0.15rem 0; }
+    details[open] summary { margin-bottom: 0.35rem; color: var(--text); }
+    .sticky-col { position: sticky; top: 4.2rem; }
+    @media (max-width: 1080px) { .sticky-col { position: static; } }
+    .output {
+      width: 100%;
+      min-height: 22rem;
+      resize: vertical;
+      padding: 0.75rem 0.85rem;
+      background: #0b0d13;
+      color: #dfe4f0;
+      border: 1px solid var(--border-strong);
+      border-radius: 0.5rem;
+      font-size: 0.82rem;
+      line-height: 1.6;
+      white-space: pre;
+      overflow: auto;
+    }
+    .preview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
+    @media (max-width: 720px) { .preview-grid { grid-template-columns: minmax(0, 1fr); } }
+    .preview-card {
+      border: 1px solid var(--border);
+      border-radius: 0.55rem;
+      padding: 0.7rem 0.75rem;
+      min-height: 7.6rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      overflow: hidden;
+    }
+    .preview-kicker { font-size: 0.66rem; letter-spacing: 0.28em; color: var(--gold); margin-bottom: 0.25rem; }
+    .preview-title { font-size: 1.08rem; font-weight: 700; letter-spacing: 0.08em; word-break: break-word; color: #fff; }
+    .preview-sub { font-size: 0.78rem; color: rgba(255, 255, 255, 0.7); margin-top: 0.28rem; word-break: break-word; }
+    .sample-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; margin-bottom: 0.6rem; }
+    .sample-name-row .text-input { max-width: 14rem; }
+    .badge { display: inline-flex; align-items: center; padding: 0.12rem 0.5rem; border-radius: 999px; border: 1px solid var(--border); font-size: 0.72rem; color: var(--muted); background: rgba(255, 255, 255, 0.03); }
+    .badge-gold { color: var(--gold); border-color: rgba(233, 183, 92, 0.45); background: var(--gold-soft); }
+    .badge-blue { color: var(--blue); border-color: rgba(110, 168, 216, 0.45); background: rgba(110, 168, 216, 0.12); }
+    .badge-ok { color: var(--ok); border-color: rgba(143, 216, 168, 0.45); background: rgba(143, 216, 168, 0.1); }
+    .badge-warn { color: var(--warn); border-color: rgba(242, 200, 121, 0.45); background: rgba(242, 200, 121, 0.1); }
+    .toc { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0 0.2rem; }
+    .toc a { display: inline-flex; align-items: center; min-height: 2rem; padding: 0.25rem 0.65rem; border: 1px solid var(--border); border-radius: 0.45rem; background: rgba(255, 255, 255, 0.025); color: var(--muted); font-size: 0.82rem; }
+    .toc a:hover { color: var(--text); border-color: var(--border-strong); text-decoration: none; }
+    .table-wrap { overflow-x: auto; margin: 0.6rem 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; min-width: 540px; }
+    th, td { text-align: left; padding: 0.5rem 0.55rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; background: rgba(255, 255, 255, 0.025); white-space: nowrap; }
+    td code { white-space: nowrap; }
+    ul, ol { margin: 0.4rem 0 0.5rem; padding-left: 1.25rem; }
+    li { margin: 0.28rem 0; color: var(--muted); }
+    li strong { color: var(--text); }
+    .callout { border-left: 3px solid var(--gold); background: var(--gold-soft); padding: 0.6rem 0.8rem; border-radius: 0 0.45rem 0.45rem 0; color: var(--text); font-size: 0.86rem; margin: 0.6rem 0; }
+    .callout-blue { border-left-color: var(--blue); background: rgba(110, 168, 216, 0.1); }
+    .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.4rem; }
+    .status-text { color: var(--dim); font-size: 0.78rem; }
+    .section-anchor { scroll-margin-top: 4.6rem; }
+    .footer { max-width: 1560px; margin: 0 auto; padding: 0 1.2rem 2rem; color: var(--dim); font-size: 0.78rem; }
+    .hide { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">配置中心</span>
+      <span class="brand-sub">config.txt 可视化编辑器 · 过场屏 / 开场屏 / 结束屏配置教程</span>
+    </div>
+    <div class="top-actions">
+      <a class="btn btn-ghost btn-small" href="./index.html">返回舞台播放器</a>
+      <a class="btn btn-ghost btn-small" href="#editor">配置编辑器</a>
+      <a class="btn btn-ghost btn-small" href="#guide-interlude">过场屏</a>
+      <a class="btn btn-ghost btn-small" href="#guide-opening">开场屏</a>
+      <a class="btn btn-ghost btn-small" href="#guide-ending">结束屏</a>
+      <a class="btn btn-ghost btn-small" href="#reference">配置项速查</a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- ============================================================ 左列：编辑器 -->
+    <div>
+      <section id="editor" class="card section-anchor">
+        <div class="card-head">
+          <span class="step">编辑器</span>
+          <h1 class="card-title">config.txt 可视化编辑器</h1>
+          <span class="badge badge-gold">常用设置项</span>
+        </div>
+        <p class="card-desc">
+          在下面填写常用设置，右侧实时生成可保存的 <code>config.txt</code>。把下载的 <code>config.txt</code> 放到导入文件夹 / 压缩包的根目录（与节目文件夹同级），再用「选择文件夹或压缩包」重新导入即可生效；修改会覆盖同名配置项，不会影响节目缓存。
+        </p>
+        <div class="toc">
+          <a href="#editor">基础与开场屏</a>
+          <a href="#editor-interlude">过场屏</a>
+          <a href="#editor-ending">结束屏</a>
+          <a href="#editor-warmup">暖场屏与音乐</a>
+          <a href="#guide">配置教程</a>
+        </div>
+      </section>
+
+      <form id="config-form" autocomplete="off" onsubmit="return false">
+        <!-- 开场屏 -->
+        <section class="card" data-config-group="开场屏（title / subtitle 同时作为过场屏未单独设置标题时的默认值）">
+          <div class="card-head">
+            <span class="step">01</span>
+            <h2 class="card-title">开场屏</h2>
+            <span class="badge badge-blue">opening</span>
+          </div>
+          <p class="card-desc">开场屏位于暖场屏之后，显示主标题、副标题与「开始晚会」按钮，并循环播放开场音乐。</p>
+          <div class="field">
+            <label class="field-label" for="f-title">主标题 <span class="field-key">title</span></label>
+            <input id="f-title" class="text-input" type="text" data-key="title" data-role="title" value="XX 联欢会" maxlength="120" placeholder="例如：2026 新年联欢会，或 %节目名%">
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="f-subtitle">副标题 <span class="field-key">subtitle</span></label>
+              <input id="f-subtitle" class="text-input" type="text" data-key="subtitle" data-role="subtitle" value="欢迎各位" maxlength="120" placeholder="例如：欢迎各位">
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-opening-color">背景颜色 <span class="field-key">opening.bgColor</span></label>
+              <div class="color-wrap">
+                <input id="f-opening-color" class="color-input" type="color" data-key="opening.bgColor" data-role="bg" value="#1a1328">
+                <span class="color-code" data-color-for="f-opening-color">#1A1328</span>
+              </div>
+            </div>
+          </div>
+          <details>
+            <summary>可选：背景图片与自定义 HTML（高级）</summary>
+            <div class="field-row">
+              <div class="field">
+                <label class="field-label" for="f-opening-bgimage">背景图片引用 <span class="field-key">opening.bgImage</span></label>
+                <input id="f-opening-bgimage" class="text-input" type="text" data-key="opening.bgImage" data-optional="true" placeholder="例如：图片/海报.png">
+              </div>
+              <div class="field">
+                <label class="field-label" for="f-opening-html">自定义 HTML 引用 <span class="field-key">opening.html</span></label>
+                <input id="f-opening-html" class="text-input" type="text" data-key="opening.html" data-optional="true" placeholder="例如：开场屏.html">
+              </div>
+            </div>
+            <p class="hint">引用会按相对路径、文件名或节目名匹配本次已导入 / 缓存中的图片与 HTML 节目；留空不输出该行。也可以用文件名自动识别：把 HTML 命名为 <code>开场屏.html</code> 导入即可。</p>
+          </details>
+        </section>
+
+        <!-- 过场屏 -->
+        <section id="editor-interlude" class="card section-anchor" data-config-group="过场屏">
+          <div class="card-head">
+            <span class="step">02</span>
+            <h2 class="card-title">过场屏</h2>
+            <span class="badge badge-blue">interlude</span>
+          </div>
+          <p class="card-desc">节目之间（以及点击开始晚会后）显示的过场画面，循环播放过场音乐；支持 <code>%节目名%</code> 显示当前位置 / 即将播放的节目名。</p>
+          <div class="field">
+            <label class="field-label" for="f-interlude-title">过场主标题 <span class="field-key">interlude.title</span></label>
+            <input id="f-interlude-title" class="text-input" type="text" data-key="interlude.title" data-role="title" value="" maxlength="120" placeholder="留空沿用开场屏主标题；例如：%下一节目名% 即将开始">
+            <div class="placeholder-bar">
+              <span class="hint">插入占位符到最近聚焦的标题 / 副标题：</span>
+              <button class="chip-btn" type="button" data-insert="%节目名%">%节目名%</button>
+              <button class="chip-btn" type="button" data-insert="%下一节目名%">%下一节目名%</button>
+              <button class="chip-btn" type="button" data-insert="%节目序号%">%节目序号%</button>
+              <button class="chip-btn" type="button" data-insert="%节目总数%">%节目总数%</button>
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="f-interlude-subtitle">过场副标题 <span class="field-key">interlude.subtitle</span></label>
+              <input id="f-interlude-subtitle" class="text-input" type="text" data-key="interlude.subtitle" data-role="subtitle" value="请稍候片刻" maxlength="120">
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-interlude-color">背景颜色 <span class="field-key">interlude.bgColor</span></label>
+              <div class="color-wrap">
+                <input id="f-interlude-color" class="color-input" type="color" data-key="interlude.bgColor" data-role="bg" value="#0e0f18">
+                <span class="color-code" data-color-for="f-interlude-color">#0E0F18</span>
+              </div>
+            </div>
+          </div>
+          <details>
+            <summary>可选：背景图片与自定义 HTML（高级）</summary>
+            <div class="field-row">
+              <div class="field">
+                <label class="field-label" for="f-interlude-bgimage">背景图片引用 <span class="field-key">interlude.bgImage</span></label>
+                <input id="f-interlude-bgimage" class="text-input" type="text" data-key="interlude.bgImage" data-optional="true" placeholder="例如：图片/过场背景.jpg">
+              </div>
+              <div class="field">
+                <label class="field-label" for="f-interlude-html">自定义 HTML 引用 <span class="field-key">interlude.html</span></label>
+                <input id="f-interlude-html" class="text-input" type="text" data-key="interlude.html" data-optional="true" placeholder="例如：过场屏.html">
+              </div>
+            </div>
+            <p class="hint">选择 HTML 后过场屏以全屏 iframe 展示，隐藏默认标题 / 副标题 / 背景与装饰边框；顶部「结束晚会」按钮与控制台仍保留。</p>
+          </details>
+        </section>
+
+        <!-- 结束屏 -->
+        <section id="editor-ending" class="card section-anchor" data-config-group="结束屏">
+          <div class="card-head">
+            <span class="step">03</span>
+            <h2 class="card-title">结束屏</h2>
+            <span class="badge badge-blue">ending</span>
+          </div>
+          <p class="card-desc">点击「结束晚会」并确认后全屏显示，循环播放结束音乐，并保留「返回节目」「关闭晚会」按钮。</p>
+          <div class="field">
+            <label class="field-label" for="f-ending-title">结束标题 <span class="field-key">ending.title</span></label>
+            <input id="f-ending-title" class="text-input" type="text" data-key="ending.title" data-role="title" value="感谢观看" maxlength="120">
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="f-ending-subtitle">结束副标题 <span class="field-key">ending.subtitle</span></label>
+              <input id="f-ending-subtitle" class="text-input" type="text" data-key="ending.subtitle" data-role="subtitle" value="我们来年再会" maxlength="120">
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-ending-color">背景颜色 <span class="field-key">ending.bgColor</span></label>
+              <div class="color-wrap">
+                <input id="f-ending-color" class="color-input" type="color" data-key="ending.bgColor" data-role="bg" value="#1c1114">
+                <span class="color-code" data-color-for="f-ending-color">#1C1114</span>
+              </div>
+            </div>
+          </div>
+          <details>
+            <summary>可选：背景图片与自定义 HTML（高级）</summary>
+            <div class="field-row">
+              <div class="field">
+                <label class="field-label" for="f-ending-bgimage">背景图片引用 <span class="field-key">ending.bgImage</span></label>
+                <input id="f-ending-bgimage" class="text-input" type="text" data-key="ending.bgImage" data-optional="true" placeholder="例如：图片/结束背景.jpg">
+              </div>
+              <div class="field">
+                <label class="field-label" for="f-ending-html">自定义 HTML 引用 <span class="field-key">ending.html</span></label>
+                <input id="f-ending-html" class="text-input" type="text" data-key="ending.html" data-optional="true" placeholder="例如：结束屏.html">
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- 暖场屏 -->
+        <section id="editor-warmup" class="card section-anchor" data-config-group="暖场屏">
+          <div class="card-head">
+            <span class="step">04</span>
+            <h2 class="card-title">暖场屏</h2>
+            <span class="badge badge-blue">warmup</span>
+          </div>
+          <p class="card-desc">位于开场屏之前（配置了暖场音乐或暖场 HTML 时启用），显示暖场标题、副标题、倒计时与「进入开场屏」按钮。</p>
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="f-warmup-title">暖场标题 <span class="field-key">warmup.title</span></label>
+              <input id="f-warmup-title" class="text-input" type="text" data-key="warmup.title" data-role="title" value="暖场候场" maxlength="120">
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-warmup-subtitle">暖场副标题 <span class="field-key">warmup.subtitle</span></label>
+              <input id="f-warmup-subtitle" class="text-input" type="text" data-key="warmup.subtitle" data-role="subtitle" value="请稍候，晚会即将开始" maxlength="120">
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="f-warmup-color">背景颜色 <span class="field-key">warmup.bgColor</span></label>
+              <div class="color-wrap">
+                <input id="f-warmup-color" class="color-input" type="color" data-key="warmup.bgColor" data-role="bg" value="#141326">
+                <span class="color-code" data-color-for="f-warmup-color">#141326</span>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-warmup-countdown">暖场倒计时（秒，0 = 不启用） <span class="field-key">warmup.countdownSec</span></label>
+              <input id="f-warmup-countdown" class="text-input" type="number" min="0" max="86400" step="1" inputmode="numeric" data-key="warmup.countdownSec" value="0">
+            </div>
+          </div>
+          <label class="check-row" for="f-warmup-sequential">
+            <input id="f-warmup-sequential" type="checkbox" data-key="warmup.sequential" checked>
+            <span>暖场多首音乐按顺序播放（取消勾选则每次进入暖场屏随机选一首）</span>
+          </label>
+          <details>
+            <summary>可选：背景图片与自定义 HTML（高级）</summary>
+            <div class="field-row">
+              <div class="field">
+                <label class="field-label" for="f-warmup-bgimage">背景图片引用 <span class="field-key">warmup.bgImage</span></label>
+                <input id="f-warmup-bgimage" class="text-input" type="text" data-key="warmup.bgImage" data-optional="true" placeholder="例如：图片/暖场背景.jpg">
+              </div>
+              <div class="field">
+                <label class="field-label" for="f-warmup-html">自定义 HTML 引用 <span class="field-key">warmup.html</span></label>
+                <input id="f-warmup-html" class="text-input" type="text" data-key="warmup.html" data-optional="true" placeholder="例如：暖场屏.html">
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- 音乐与流程 -->
+        <section id="editor-music" class="card section-anchor" data-config-group="角色音乐与播放流程">
+          <div class="card-head">
+            <span class="step">05</span>
+            <h2 class="card-title">角色音乐与播放流程</h2>
+            <span class="badge badge-blue">music / flow</span>
+          </div>
+          <p class="card-desc">角色音乐的候选曲目仍由导入时的文件夹语法 / 文件名自动识别或应用内「流程设置」管理；这里可以覆盖音量、循环与播放流程开关。</p>
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="f-vol-warmup">暖场音乐音量（0–100） <span class="field-key">music.warmup.volume</span></label>
+              <input id="f-vol-warmup" class="text-input" type="number" min="0" max="100" step="1" data-key="music.warmup.volume" value="70">
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-vol-opening">开场音乐音量（0–100） <span class="field-key">music.opening.volume</span></label>
+              <input id="f-vol-opening" class="text-input" type="number" min="0" max="100" step="1" data-key="music.opening.volume" value="100">
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-vol-interlude">过场音乐音量（0–100） <span class="field-key">music.interlude.volume</span></label>
+              <input id="f-vol-interlude" class="text-input" type="number" min="0" max="100" step="1" data-key="music.interlude.volume" value="30">
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-vol-ending">结束音乐音量（0–100） <span class="field-key">music.ending.volume</span></label>
+              <input id="f-vol-ending" class="text-input" type="number" min="0" max="100" step="1" data-key="music.ending.volume" value="100">
+            </div>
+          </div>
+          <div class="field-row">
+            <label class="check-row" for="f-loop-warmup"><input id="f-loop-warmup" type="checkbox" data-key="music.warmup.loop" checked><span>暖场音乐循环播放</span></label>
+            <label class="check-row" for="f-loop-opening"><input id="f-loop-opening" type="checkbox" data-key="music.opening.loop" checked><span>开场音乐循环播放</span></label>
+            <label class="check-row" for="f-loop-interlude"><input id="f-loop-interlude" type="checkbox" data-key="music.interlude.loop" checked><span>过场音乐循环播放</span></label>
+            <label class="check-row" for="f-loop-ending"><input id="f-loop-ending" type="checkbox" data-key="music.ending.loop" checked><span>结束音乐循环播放</span></label>
+          </div>
+          <label class="check-row" for="f-interlude-enabled"><input id="f-interlude-enabled" type="checkbox" data-key="music.interlude.enabled" checked><span>启用过场音乐（总开关，关闭后过场阶段静音）</span></label>
+          <label class="check-row" for="f-autoplay-next"><input id="f-autoplay-next" type="checkbox" data-key="autoplayNext"><span>自动连播：节目播完后直接接下一个节目（不进入过场屏）</span></label>
+          <label class="check-row" for="f-grid-anim"><input id="f-grid-anim" type="checkbox" data-key="gridAnim" checked><span>网格背景动画（向左下方无限平移的细线网格）</span></label>
+          <label class="check-row" for="f-mse"><input id="f-mse" type="checkbox" data-key="useMSE" checked><span>大视频流式播放（MediaSource，超过 64MB 的视频按需分片读取）</span></label>
+          <label class="check-row" for="f-ffmpeg"><input id="f-ffmpeg" type="checkbox" data-key="ffmpegFallback" checked><span>ffmpeg 兜底解析：视频无法被浏览器直接播放时自动在本机转码（首次约 31MB 核心）</span></label>
+        </section>
+      </form>
+
+      <!-- 教程入口（移动端在编辑器下方也能看到） -->
+      <section class="card">
+        <div class="card-head">
+          <span class="step">教程</span>
+          <h2 class="card-title">过场屏 / 开场屏 / 结束屏配置教程</h2>
+        </div>
+        <p class="card-desc">
+          三种方式可配置屏幕：① 本页编辑器生成 <code>config.txt</code>；② 应用内「流程设置」表单；③ 把 HTML 命名为 <code>过场屏.html</code> / <code>开场屏.html</code> / <code>结束屏.html</code>（或 <code>interlude</code> / <code>opening</code> / <code>ending</code> 等）导入自动识别。下面逐项说明，完整配置项见页面底部速查表。
+        </p>
+        <div class="toc">
+          <a href="#guide-config">config.txt 使用</a>
+          <a href="#guide-interlude">过场屏</a>
+          <a href="#guide-opening">开场屏</a>
+          <a href="#guide-ending">结束屏</a>
+          <a href="#guide-html">HTML 屏幕编写</a>
+          <a href="#reference">配置项速查</a>
+        </div>
+      </section>
+
+      <!-- 教程：config.txt -->
+      <section id="guide-config" class="card section-anchor">
+        <div class="card-head">
+          <span class="step">A</span>
+          <h2 class="card-title">config.txt 怎么用</h2>
+        </div>
+        <ul>
+          <li><strong>放置位置：</strong>导入文件夹的根目录，或压缩包顶层（与节目文件夹、角色音乐文件夹同级；压缩包只有一个顶层文件夹时放在其内，或与顶层文件夹同级均可，由导入逻辑整理到根）。嵌套在 <code>1-节目一/</code> 等节目文件夹内的 <code>config.txt</code> 不参与全局配置。</li>
+          <li><strong>生效时机：</strong>每次导入文件夹 / 压缩包时读取并应用，写入本地「流程配置」；之后可直接在应用内「流程设置」继续修改，<code>config.txt</code> 本身不会作为节目保存。</li>
+          <li><strong>格式：</strong>每行一条 <code>key=value</code>；支持整行注释 <code>#</code>、<code>;</code>、<code>//</code>；键名不区分大小写；值可加成对引号，但颜色值不需要引号。</li>
+          <li><strong>占位符：</strong>标题 / 副标题可用 <code>%节目名%</code>（当前上下文节目：过场屏为当前位置 / 即将播放的节目；开场屏 / 暖场屏为第一个节目；演出中为当前节目；结束屏为最后播放的节目）、<code>%节目序号%</code>、<code>%节目总数%</code>、<code>%下一节目名%</code>、<code>%上一节目名%</code>、<code>%节目类型%</code>。只在显示时解析，不会写死节目名。</li>
+          <li><strong>引用 HTML / 图片：</strong><code>opening.html=开场屏.html</code>、<code>interlude.bgImage=图片/过场.jpg</code> 会按相对路径、文件名或展示名在已导入 / 缓存节目中匹配；找不到时给出提示并跳过该行；留空表示清除。</li>
+          <li><strong>示例：</strong></li>
+        </ul>
+        <pre># 舞台播放器 config.txt
+# 开场屏标题跟随即将播放的节目名
+title=%节目名%
+subtitle=欢迎各位
+
+# 过场屏显示当前位置节目名
+interlude.title=%节目名%
+interlude.subtitle=下一个节目即将开始
+interlude.bgColor=#0e0f18
+
+# 结束屏
+ending.title=感谢观看
+ending.subtitle=我们来年再会
+
+# 暖场屏倒计时（秒）
+warmup.countdownSec=60
+warmup.sequential=true
+
+# 音量与流程开关
+music.warmup.volume=70
+music.opening.volume=100
+music.interlude.volume=30
+music.ending.volume=100
+music.interlude.enabled=true
+autoplayNext=false
+gridAnim=true
+ffmpegFallback=true</pre>
+      </section>
+
+      <!-- 教程：过场屏 -->
+      <section id="guide-interlude" class="card section-anchor">
+        <div class="card-head">
+          <span class="step">01</span>
+          <h2 class="card-title">过场屏配置教程</h2>
+          <span class="badge badge-blue">INTERLUDE</span>
+        </div>
+        <p class="card-desc">过场屏出现在节目之间、点击「开始晚会」后，以及从结束屏点「返回节目」后。它不播放节目视频，只显示标题 / 副标题 / 背景（或自定义 HTML），同时循环播放过场音乐（默认音量 30%）。</p>
+        <ul>
+          <li><strong>触发与当前位置：</strong>演出中点击「下一个 / 上一个」不会直接切节目，而是把过场屏的「当前位置」移到相邻节目并进入过场屏；过场屏中点击「下一个」开始播放当前位置节目，点击「上一个」把当前位置再往前移一个节目（仍停在过场屏）。节目播完或手动「停止」也会回到过场屏，当前位置默认指向下一个节目。</li>
+          <li><strong>默认文字屏（config.txt）：</strong>
+            <pre>interlude.title=%节目名%
+interlude.subtitle=下一个节目即将开始
+interlude.bgColor=#0e0f18
+# 可选
+interlude.bgImage=图片/过场背景.jpg</pre>
+            <code>interlude.title</code> 留空时沿用 <code>openingTitle</code>（即 <code>title</code> / 开场屏主标题）。<code>%节目名%</code> 在过场屏中解析为当前位置节目名（没有当前位置时为刚结束的节目名）。</li>
+          <li><strong>应用内修改：</strong>控制台「流程设置 → 过场屏」可改过场主标题 / 副标题 / 背景色 / 背景图 / 过场屏 HTML，改动即时生效并保存。</li>
+          <li><strong>过场音乐：</strong>「流程设置 → 角色音乐 → 过场音乐」设置候选曲目（<code>过场音乐/</code>、<code>过场/</code>、<code>interlude/</code> 等文件夹或 <code>过场xxx.mp3</code> 前缀自动识别；多首每次随机选一首），可调循环、音量与总开关。节目文件夹内的专属过场（如 <code>1-节目一/warmup/音乐.mp3</code>）在该节目结束 / 停止后的过场优先播放，没有专属时回退全局过场。</li>
+          <li><strong>自定义 HTML 过场屏：</strong>把 HTML 命名为 <code>过场屏.html</code>（也识别 <code>过场画面</code> / <code>过场</code> / <code>interlude</code> / <code>transitionscreen</code> 等）导入，会自动填入「流程设置 → 过场屏 → 高级：使用 HTML 作为过场屏内容」；也可以在 config.txt 写 <code>interlude.html=过场屏.html</code>。启用后默认标题、副标题、背景与装饰边框隐藏，HTML 全屏 iframe 展示；顶部「结束晚会」按钮与控制台仍保留。</li>
+        </ul>
+      </section>
+
+      <!-- 教程：开场屏 -->
+      <section id="guide-opening" class="card section-anchor">
+        <div class="card-head">
+          <span class="step">02</span>
+          <h2 class="card-title">开场屏配置教程</h2>
+          <span class="badge badge-blue">OPENING</span>
+        </div>
+        <p class="card-desc">开场屏在暖场屏之后（没有暖场屏时是初始画面）。它显示主标题、副标题、背景与「开始晚会」按钮，并循环播放开场音乐；点击开始或按 Enter / 空格后进入第一个节目前的过场屏。</p>
+        <ul>
+          <li><strong>标题与副标题（config.txt）：</strong>
+            <pre>title=2026 新年联欢会
+subtitle=欢迎各位
+opening.bgColor=#1a1328</pre>
+            <code>title</code> / <code>subtitle</code> 是 <code>opening.title</code> / <code>opening.subtitle</code> 的简写。也可以写成 <code>title=%节目名%</code>，让开场屏标题显示第一个即将播放的节目名；支持 <code>%节目名%</code>、<code>%节目序号%</code>、<code>%节目总数%</code>、<code>%下一节目名%</code>、<code>%节目类型%</code> 等占位符。</li>
+          <li><strong>背景：</strong><code>opening.bgColor=#RRGGBB</code> 设置纯色；<code>opening.bgImage=图片/海报.png</code> 使用已导入的图片节目铺满屏幕（cover，不拉伸变形）；留空则用纯色。也可以在应用内「流程设置 → 开场屏」用取色器与下拉框设置。</li>
+          <li><strong>开场音乐：</strong>在「流程设置 → 角色音乐 → 开场音乐」配置候选（<code>开场音乐/</code> 文件夹或 <code>开场xxx.mp3</code> 前缀自动识别），可设循环与音量（默认 100%）。未配置开场音乐时开场屏静音等待，不阻断流程。音量可由 <code>music.opening.volume=100</code>、循环由 <code>music.opening.loop=true</code> 设置。</li>
+          <li><strong>自定义 HTML 开场屏：</strong>把 HTML 命名为 <code>开场屏.html</code>（也识别 <code>开场画面</code> / <code>开场</code> / <code>opening</code> 等）导入自动填入；或在 config.txt 写 <code>opening.html=开场屏.html</code>；或在「流程设置 → 开场屏 → 高级」选择。HTML 以全屏 iframe 展示，隐藏默认标题 / 副标题 / 背景，仅保留底部音量工具条、系统「开始晚会」按钮与提示（按钮文案由系统绘制，位置在 HTML 画面中央下方）。</li>
+        </ul>
+      </section>
+
+      <!-- 教程：结束屏 -->
+      <section id="guide-ending" class="card section-anchor">
+        <div class="card-head">
+          <span class="step">03</span>
+          <h2 class="card-title">结束屏配置教程</h2>
+          <span class="badge badge-blue">ENDING</span>
+        </div>
+        <p class="card-desc">点击右上角「结束晚会」并二次确认，或 Esc 连按两次 / Ctrl+E / ⌘+E 后进入结束屏：当前节目立即停止并释放，循环播放结束音乐，全屏显示结束标题、副标题与背景。</p>
+        <ul>
+          <li><strong>标题与副标题（config.txt）：</strong>
+            <pre>ending.title=感谢观看
+ending.subtitle=我们来年再会
+ending.bgColor=#1c1114
+# 可选
+ending.bgImage=图片/结束背景.jpg
+ending.html=结束屏.html</pre>
+            支持 <code>%节目名%</code> 等占位符：结束屏中的 <code>%节目名%</code> 解析为最后播放的节目名。</li>
+          <li><strong>结束音乐：</strong>「流程设置 → 角色音乐 → 结束音乐」配置候选（<code>结束音乐/</code>、<code>结束/</code>、<code>ending/</code> 等文件夹或 <code>结束xxx.mp3</code> 前缀），可设循环与音量；对应 config.txt 键 <code>music.ending.volume</code>、<code>music.ending.loop</code>。</li>
+          <li><strong>操作按钮：</strong>结束屏始终保留「返回节目」（停止结束音乐并回到过场屏，当前位置指向第一个节目）与「关闭晚会」（停止音乐并显示黑屏，黑屏上有「显示结束屏」按钮可恢复）。选择自定义 HTML 时这两个按钮仍保留在底部。</li>
+          <li><strong>自定义 HTML 结束屏：</strong>命名为 <code>结束屏.html</code>（也识别 <code>结束画面</code> / <code>结束</code> / <code>ending</code> / <code>outro</code> / <code>finale</code> 等）自动识别；或 config.txt 写 <code>ending.html=结束屏.html</code>；或在应用内指定。HTML 全屏展示，隐藏默认标题 / 副标题 / 背景与装饰，仅保留底部「返回节目」「关闭晚会」按钮。</li>
+        </ul>
+      </section>
+
+      <!-- 教程：HTML 屏幕 -->
+      <section id="guide-html" class="card section-anchor">
+        <div class="card-head">
+          <span class="step">04</span>
+          <h2 class="card-title">HTML 屏幕（过场屏 / 开场屏 / 结束屏）编写要点</h2>
+        </div>
+        <ul>
+          <li><strong>画布：</strong>按 1920×1080 设计，使用百分比 / <code>vw</code> / <code>vh</code> 或 <code>100%</code> 宽高自适应；背景铺满自身 <code>html, body</code>（<code>margin:0;width:100%;height:100%</code>），不要依赖滚动条。</li>
+          <li><strong>自包含：</strong>CSS / JS 直接写在 HTML 内或同目录引用（同目录文件需一并导入并在 iframe 中能按相对路径访问时才会加载，建议全部内联，避免外部网络依赖）。</li>
+          <li><strong>沙箱与交互：</strong>HTML 在沙箱 iframe 中运行，允许脚本、表单、弹窗与模态框（<code>allow-scripts allow-forms allow-modals allow-popups</code>），但没有同源权限，不能读写播放器的 IndexedDB。屏幕层设置了 <code>pointer-events: none</code>，点击 / 触摸会交给外层系统处理（例如「点击任意处开启声音」与系统按钮），因此 HTML 内按钮无法被直接点击，请把它当作展示画面。</li>
+          <li><strong>系统控件位置：</strong>暖场屏底部保留音量工具条、倒计时、继续播放 / 重新播放按钮、「进入开场屏」按钮与提示；开场屏保留底部音量工具条与「开始晚会」按钮；过场屏保留顶部「结束晚会」按钮与控制台（面板不在全屏模式时）；结束屏保留底部「返回节目」「关闭晚会」按钮。HTML 请在这些区域附近保持较低对比度或留白。</li>
+          <li><strong>声音：</strong>浏览器的自动播放策略可能拦截 HTML 内自带的有声自动播放；角色音乐由系统单独播放，HTML 内建议只做视觉 / 无声动画。</li>
+          <li><strong>动态内容：</strong>HTML 文件本身是静态的，不支持 <code>%节目名%</code> 占位符替换；需要动态文字时请用默认文字屏 + config.txt 的占位符。</li>
+          <li><strong>最小示例：</strong></li>
+        </ul>
+        <pre>&lt;!DOCTYPE html&gt;
+&lt;html lang="zh-CN"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;style&gt;
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #10121b; }
+    .wrap {
+      width: 100%; height: 100%; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; color: #f4e7cf;
+      font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .glow {
+      position: absolute; width: 42vw; height: 42vw; border-radius: 50%;
+      background: radial-gradient(circle, rgba(233,183,92,.22), transparent 65%);
+      animation: breathe 5s ease-in-out infinite alternate;
+    }
+    @keyframes breathe { from { transform: scale(.92); opacity: .65; } to { transform: scale(1.06); opacity: 1; } }
+    h1 { position: relative; font-size: 5vw; letter-spacing: .18em; margin: 0; }
+    p { position: relative; color: #b9bfd0; letter-spacing: .3em; margin-top: 1.6vw; }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div class="wrap"&gt;
+    &lt;div class="glow"&gt;&lt;/div&gt;
+    &lt;h1&gt;节 目 即 将 开 始&lt;/h1&gt;
+    &lt;p&gt;请 稍 候 片 刻&lt;/p&gt;
+  &lt;/div&gt;
+&lt;/body&gt;
+&lt;/html&gt;</pre>
+      </section>
+
+      <!-- 配置项速查 -->
+      <section id="reference" class="card section-anchor">
+        <div class="card-head">
+          <span class="step">B</span>
+          <h2 class="card-title">config.txt 配置项速查表</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>配置键</th><th>取值</th><th>说明</th><th>默认</th></tr></thead>
+            <tbody>
+              <tr><td><code>title</code> / <code>opening.title</code></td><td>文本（可用占位符）</td><td>开场屏主标题；过场屏未设 <code>interlude.title</code> 时沿用</td><td>XX 联欢会</td></tr>
+              <tr><td><code>subtitle</code> / <code>opening.subtitle</code></td><td>文本</td><td>开场屏副标题</td><td>欢迎各位</td></tr>
+              <tr><td><code>opening.bgColor</code></td><td>#RRGGBB / #RGB</td><td>开场屏背景色</td><td>#1a1328</td></tr>
+              <tr><td><code>opening.bgImage</code></td><td>图片引用 / 留空</td><td>已导入图片作为开场屏背景（cover）</td><td>无</td></tr>
+              <tr><td><code>opening.html</code></td><td>HTML 引用 / 留空</td><td>已导入 HTML 作为开场屏内容</td><td>无</td></tr>
+              <tr><td><code>interlude.title</code></td><td>文本（可用占位符）</td><td>过场屏主标题；留空沿用 <code>opening.title</code></td><td>空</td></tr>
+              <tr><td><code>interlude.subtitle</code></td><td>文本</td><td>过场屏副标题</td><td>请稍候片刻</td></tr>
+              <tr><td><code>interlude.bgColor</code></td><td>#RRGGBB</td><td>过场屏背景色</td><td>#0e0f18</td></tr>
+              <tr><td><code>interlude.bgImage</code></td><td>图片引用 / 留空</td><td>过场屏背景图</td><td>无</td></tr>
+              <tr><td><code>interlude.html</code></td><td>HTML 引用 / 留空</td><td>过场屏自定义 HTML</td><td>无</td></tr>
+              <tr><td><code>ending.title</code> / <code>ending.subtitle</code></td><td>文本</td><td>结束屏标题 / 副标题</td><td>感谢观看 / 我们来年再会</td></tr>
+              <tr><td><code>ending.bgColor</code></td><td>#RRGGBB</td><td>结束屏背景色</td><td>#1c1114</td></tr>
+              <tr><td><code>ending.bgImage</code> / <code>ending.html</code></td><td>引用 / 留空</td><td>结束屏背景图 / 自定义 HTML</td><td>无</td></tr>
+              <tr><td><code>warmup.title</code> / <code>warmup.subtitle</code></td><td>文本</td><td>暖场屏标题 / 副标题</td><td>暖场候场 / 请稍候，晚会即将开始</td></tr>
+              <tr><td><code>warmup.bgColor</code> / <code>warmup.bgImage</code> / <code>warmup.html</code></td><td>颜色 / 引用</td><td>暖场屏背景与自定义 HTML</td><td>#141326 / 无 / 无</td></tr>
+              <tr><td><code>warmup.sequential</code></td><td>true / false</td><td>暖场多首音乐是否按顺序播放</td><td>true</td></tr>
+              <tr><td><code>warmup.countdownSec</code></td><td>0–86400 整数（秒）</td><td>暖场倒计时，0 = 不启用；归零暂停暖场音乐</td><td>0</td></tr>
+              <tr><td><code>music.warmup.volume</code> 等四个</td><td>0–100</td><td>暖场 / 开场 / 过场 / 结束音乐音量</td><td>70 / 100 / 30 / 100</td></tr>
+              <tr><td><code>music.warmup.loop</code> 等四个</td><td>true / false</td><td>对应角色音乐是否循环</td><td>true</td></tr>
+              <tr><td><code>music.interlude.enabled</code></td><td>true / false</td><td>过场音乐总开关</td><td>true</td></tr>
+              <tr><td><code>autoplayNext</code></td><td>true / false</td><td>节目播完后是否直接播放下一个（不经过过场屏）</td><td>false</td></tr>
+              <tr><td><code>gridAnim</code></td><td>true / false</td><td>网格背景平移动画开关</td><td>true</td></tr>
+              <tr><td><code>useMSE</code></td><td>true / false</td><td>大视频（&gt; 64MB）优先 MediaSource 流式播放</td><td>true</td></tr>
+              <tr><td><code>ffmpegFallback</code></td><td>true / false</td><td>视频原生播放失败时自动用 ffmpeg.wasm 兜底转码</td><td>true</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="hint">布尔值也接受 1 / 0、on / off、yes / no、开 / 关；未知键会被忽略并在导入结束时提示；无效颜色、数字或找不到的引用会跳过对应行并提示。</p>
+      </section>
+    </div>
+
+    <!-- ============================================================ 右列：实时输出与预览 -->
+    <div class="sticky-col">
+      <section class="card">
+        <div class="card-head">
+          <span class="step">输出</span>
+          <h2 class="card-title">实时预览</h2>
+          <span class="badge badge-ok" id="save-state">自动更新</span>
+        </div>
+        <div class="sample-name-row">
+          <label class="field-label" for="preview-name">预览用节目名：</label>
+          <input id="preview-name" class="text-input" type="text" value="开场舞" maxlength="30" aria-label="预览用节目名">
+          <span class="hint">用于演示 %节目名% / %下一节目名% 的替换效果</span>
+        </div>
+        <div class="preview-grid">
+          <div class="preview-card" id="preview-opening">
+            <div class="preview-kicker">开 场 屏</div>
+            <div class="preview-title" id="pv-opening-title">XX 联欢会</div>
+            <div class="preview-sub" id="pv-opening-sub">欢迎各位</div>
+          </div>
+          <div class="preview-card" id="preview-interlude">
+            <div class="preview-kicker">过 场 屏</div>
+            <div class="preview-title" id="pv-interlude-title">XX 联欢会</div>
+            <div class="preview-sub" id="pv-interlude-sub">请稍候片刻</div>
+          </div>
+          <div class="preview-card" id="preview-ending">
+            <div class="preview-kicker">结 束 屏</div>
+            <div class="preview-title" id="pv-ending-title">感谢观看</div>
+            <div class="preview-sub" id="pv-ending-sub">我们来年再会</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span class="step">config.txt</span>
+          <h2 class="card-title">生成的配置文件</h2>
+          <span class="badge badge-gold" id="line-count">0 行</span>
+        </div>
+        <p class="card-desc">下载后放到导入根目录，再重新选择文件夹 / 压缩包导入即可。也可以在应用内「流程设置」中继续微调。</p>
+        <textarea id="output" class="output" readonly spellcheck="false" aria-label="生成的 config.txt 内容"></textarea>
+        <div class="status-line">
+          <button id="btn-download" class="btn btn-primary" type="button">下载 config.txt</button>
+          <button id="btn-copy" class="btn btn-secondary" type="button">复制内容</button>
+          <button id="btn-reset" class="btn btn-ghost" type="button">恢复默认</button>
+          <label class="btn btn-ghost" for="file-load">读取已有 config.txt</label>
+          <input id="file-load" class="hide" type="file" accept=".txt,text/plain">
+        </div>
+        <div class="status-line">
+          <span class="status-text" id="editor-status" role="status"></span>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    舞台播放器 · 配置中心。所有操作均在本机浏览器内完成，不会上传任何文件；config.txt 需通过舞台播放器导入后才会生效。界面不使用 emoji。
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+      var form = document.getElementById('config-form');
+      var output = document.getElementById('output');
+      var lineCount = document.getElementById('line-count');
+      var statusEl = document.getElementById('editor-status');
+      var lastTextInput = null;
+      var lastTextRole = null;
+
+      var defaults = {};
+      form.querySelectorAll('[data-key]').forEach(function (el) {
+        defaults[el.getAttribute('data-key')] = el.type === 'checkbox' ? el.checked : el.value;
+      });
+
+      function getFields() {
+        return Array.prototype.slice.call(form.querySelectorAll('[data-key]'));
+      }
+
+      function buildConfig() {
+        var lines = [];
+        lines.push('# 舞台播放器 config.txt（由配置中心可视化编辑器生成）');
+        lines.push('# 放到导入文件夹 / 压缩包的根目录，再用「选择文件夹或压缩包」重新导入生效');
+        lines.push('# 可用占位符：%节目名% %节目序号% %节目总数% %下一节目名% %上一节目名% %节目类型%');
+        var groups = form.querySelectorAll('[data-config-group]');
+        for (var g = 0; g < groups.length; g++) {
+          var group = groups[g];
+          lines.push('');
+          lines.push('# ---- ' + group.getAttribute('data-config-group') + ' ----');
+          var fields = group.querySelectorAll('[data-key]');
+          for (var i = 0; i < fields.length; i++) {
+            var el = fields[i];
+            var key = el.getAttribute('data-key');
+            var optional = el.getAttribute('data-optional') === 'true';
+            var value;
+            if (el.type === 'checkbox') {
+              value = el.checked ? 'true' : 'false';
+            } else {
+              value = String(el.value || '').replace(/\r?\n/g, ' ').trim();
+              if (el.type === 'number') {
+                var n = Number(value);
+                if (!isFinite(n) || value === '') n = Number(el.min || 0) || 0;
+                var lo = Number(el.min);
+                var hi = Number(el.max);
+                if (isFinite(lo)) n = Math.max(lo, n);
+                if (isFinite(hi)) n = Math.min(hi, n);
+                value = String(Math.round(n));
+              }
+            }
+            if (optional && !value) {
+              lines.push('# ' + key + '=');
+            } else {
+              lines.push(key + '=' + value);
+            }
+          }
+        }
+        return lines.join('\n') + '\n';
+      }
+
+      function parseText(value, programName) {
+        return String(value || '').replace(/%([^%\r\n]+)%/g, function (whole, rawKey) {
+          var key = String(rawKey).trim();
+          if (key === '节目名' || key === '当前节目' || key === 'program') return programName;
+          if (key === '下一节目名' || key === '下一个节目' || key === 'next') return '下一个节目';
+          if (key === '上一节目名' || key === '上一个节目' || key === 'prev') return '上一个节目';
+          if (key === '节目序号' || key === 'index') return '3';
+          if (key === '节目总数' || key === 'total') return '6';
+          if (key === '节目类型' || key === 'type') return '视频';
+          return whole;
+        });
+      }
+
+      function setText(id, text) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = text;
+      }
+
+      function refresh() {
+        var text = buildConfig();
+        output.value = text;
+        var lineNum = text.split('\n').length;
+        lineCount.textContent = (text.trim() ? lineNum : 0) + ' 行';
+
+        var name = (document.getElementById('preview-name').value || '节目').trim() || '节目';
+        var title = document.getElementById('f-title').value;
+        var subtitle = document.getElementById('f-subtitle').value;
+        var openingColor = document.getElementById('f-opening-color').value;
+        var interludeTitleRaw = document.getElementById('f-interlude-title').value.trim();
+        var interludeSubtitle = document.getElementById('f-interlude-subtitle').value;
+        var interludeColor = document.getElementById('f-interlude-color').value;
+        var endingTitle = document.getElementById('f-ending-title').value;
+        var endingSubtitle = document.getElementById('f-ending-subtitle').value;
+        var endingColor = document.getElementById('f-ending-color').value;
+
+        setText('pv-opening-title', parseText(title, name) || '开场屏');
+        setText('pv-opening-sub', parseText(subtitle, name));
+        document.getElementById('preview-opening').style.background = openingColor;
+        setText('pv-interlude-title', parseText(interludeTitleRaw || title, name) || '过场');
+        setText('pv-interlude-sub', parseText(interludeSubtitle, name));
+        document.getElementById('preview-interlude').style.background = interludeColor;
+        setText('pv-ending-title', parseText(endingTitle, name) || '结束屏');
+        setText('pv-ending-sub', parseText(endingSubtitle, name));
+        document.getElementById('preview-ending').style.background = endingColor;
+
+        form.querySelectorAll('[data-color-for]').forEach(function (codeEl) {
+          var input = document.getElementById(codeEl.getAttribute('data-color-for'));
+          if (input) codeEl.textContent = String(input.value || '').toUpperCase();
+        });
+      }
+
+      form.addEventListener('input', refresh);
+      form.addEventListener('change', refresh);
+      document.getElementById('preview-name').addEventListener('input', refresh);
+
+      form.addEventListener('focusin', function (ev) {
+        var el = ev.target;
+        if (el && el.matches && el.matches('input[type="text"]')) {
+          lastTextInput = el;
+          lastTextRole = el.getAttribute('data-role');
+        }
+      });
+
+      document.querySelectorAll('[data-insert]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var token = btn.getAttribute('data-insert') || '';
+          var target = lastTextInput;
+          if (!target || !target.isConnected) {
+            target = document.getElementById('f-interlude-title');
+          }
+          if (!target) return;
+          var start = typeof target.selectionStart === 'number' ? target.selectionStart : target.value.length;
+          var end = typeof target.selectionEnd === 'number' ? target.selectionEnd : target.value.length;
+          target.value = target.value.slice(0, start) + token + target.value.slice(end);
+          try {
+            target.focus();
+            target.setSelectionRange(start + token.length, start + token.length);
+          } catch (err) { /* ignore */ }
+          refresh();
+        });
+      });
+
+      document.getElementById('btn-download').addEventListener('click', function () {
+        var blob = new Blob([output.value], { type: 'text/plain;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'config.txt';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        statusEl.textContent = '已下载 config.txt：放到导入根目录后重新导入即可生效。';
+      });
+
+      document.getElementById('btn-copy').addEventListener('click', function () {
+        var text = output.value;
+        var done = function () { statusEl.textContent = '已复制到剪贴板。'; };
+        var fail = function () {
+          output.focus();
+          output.select();
+          statusEl.textContent = '复制失败，已选中文本，请手动复制。';
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, fail);
+        } else {
+          fail();
+        }
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', function () {
+        getFields().forEach(function (el) {
+          var key = el.getAttribute('data-key');
+          if (!(key in defaults)) return;
+          if (el.type === 'checkbox') el.checked = !!defaults[key];
+          else el.value = defaults[key];
+        });
+        document.getElementById('preview-name').value = '开场舞';
+        refresh();
+        statusEl.textContent = '已恢复默认设置。';
+      });
+
+      // 读取已有 config.txt：按 data-key 回填（兼容常见别名）
+      var KEY_ALIASES = {
+        'opening.title': 'title',
+        'opening.subtitle': 'subtitle',
+        'interlude.enabled': 'music.interlude.enabled',
+        'ffmpeg.fallback': 'ffmpegFallback',
+        'autoplay.next': 'autoplayNext',
+        'grid.anim': 'gridAnim'
+      };
+      document.getElementById('file-load').addEventListener('change', function (ev) {
+        var file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          var text = String(reader.result || '').replace(/^\uFEFF/, '');
+          var lines = text.replace(/\r\n?/g, '\n').split('\n');
+          var loaded = 0;
+          var fieldsByKey = {};
+          getFields().forEach(function (el) {
+            fieldsByKey[String(el.getAttribute('data-key') || '').toLowerCase()] = el;
+          });
+          lines.forEach(function (raw) {
+            var line = raw.trim();
+            if (!line || line.charAt(0) === '#' || line.charAt(0) === ';' || line.indexOf('//') === 0) return;
+            var eq = line.indexOf('=');
+            if (eq <= 0) return;
+            var key = line.slice(0, eq).trim().toLowerCase();
+            var value = line.slice(eq + 1).trim();
+            if (value.length >= 2 && ((value.charAt(0) === '"' && value.charAt(value.length - 1) === '"') || (value.charAt(0) === "'" && value.charAt(value.length - 1) === "'"))) {
+              value = value.slice(1, -1);
+            }
+            key = KEY_ALIASES[key] || key;
+            var el = fieldsByKey[key];
+            if (!el) return;
+            if (el.type === 'checkbox') {
+              var lower = value.toLowerCase();
+              el.checked = lower === 'true' || lower === '1' || lower === 'on' || lower === 'yes' || lower === '开';
+            } else {
+              el.value = value;
+            }
+            loaded++;
+          });
+          refresh();
+          statusEl.textContent = loaded > 0
+            ? '已从「' + file.name + '」读取 ' + loaded + ' 个可识别的配置项（其余配置项请到应用内流程设置查看）。'
+            : '「' + file.name + '」里没有识别到编辑器支持的配置项。';
+        };
+        reader.onerror = function () {
+          statusEl.textContent = '读取文件失败，请重试。';
+        };
+        reader.readAsText(file);
+        ev.target.value = '';
+      });
+
+      refresh();
+    })();
+  </script>
+</body>
+</html>

@@ -178,6 +178,11 @@ export function createDefaultFlowConfig(): FlowConfig {
     endingBgColor: '#1c1114',
     endingBgImageId: null,
     endingHtmlId: null,
+    interludeTitle: '',
+    interludeSubtitle: '请稍候片刻',
+    interludeBgColor: '#0e0f18',
+    interludeBgImageId: null,
+    interludeHtmlId: null,
     warmupMusic: createDefaultRoleTrack(70),
     openingMusic: createDefaultRoleTrack(100),
     interludeMusic: createDefaultRoleTrack(30),
@@ -201,6 +206,7 @@ export function createDefaultState(): PersistedState {
     endingClosed: false,
     audioOnly: false,
     interludeOwnerId: null,
+    pendingProgramId: null,
   };
 }
 
@@ -251,6 +257,11 @@ export function normalizeFlowConfig(raw: any): FlowConfig {
     endingBgColor: color(r.endingBgColor, d.endingBgColor),
     endingBgImageId: idOrNull(r.endingBgImageId),
     endingHtmlId: idOrNull(r.endingHtmlId),
+    interludeTitle: str(r.interludeTitle, d.interludeTitle),
+    interludeSubtitle: str(r.interludeSubtitle, d.interludeSubtitle),
+    interludeBgColor: color(r.interludeBgColor, d.interludeBgColor),
+    interludeBgImageId: idOrNull(r.interludeBgImageId),
+    interludeHtmlId: idOrNull(r.interludeHtmlId),
     warmupMusic: normalizeRoleTrack(r.warmupMusic, d.warmupMusic),
     openingMusic: normalizeRoleTrack(r.openingMusic, d.openingMusic),
     interludeMusic: normalizeRoleTrack(r.interludeMusic, d.interludeMusic),
@@ -275,6 +286,7 @@ export function normalizePersistedState(raw: any): PersistedState {
   const currentProgramId = typeof r.currentProgramId === 'string' && r.currentProgramId ? r.currentProgramId : null;
   const ct = typeof r.currentTime === 'number' && isFinite(r.currentTime) && r.currentTime >= 0 ? r.currentTime : 0;
   const interludeOwnerId = typeof r.interludeOwnerId === 'string' && r.interludeOwnerId ? r.interludeOwnerId : null;
+  const pendingProgramId = typeof r.pendingProgramId === 'string' && r.pendingProgramId ? r.pendingProgramId : null;
   return {
     stage,
     currentProgramId,
@@ -282,6 +294,7 @@ export function normalizePersistedState(raw: any): PersistedState {
     endingClosed: typeof r.endingClosed === 'boolean' ? r.endingClosed : false,
     audioOnly: typeof r.audioOnly === 'boolean' ? r.audioOnly : false,
     interludeOwnerId,
+    pendingProgramId,
   };
 }
 
@@ -363,11 +376,12 @@ export function isScopedInterludeBaseName(baseNoExt: string): boolean {
 
 // ------------------------------------------------------------------ 自定义屏幕 HTML 自动识别
 
-export type ScreenKind = 'warmup' | 'opening' | 'ending';
+export type ScreenKind = 'warmup' | 'opening' | 'interlude' | 'ending';
 
 const SCREEN_NAME_RULES: Array<{ kind: ScreenKind; names: string[] }> = [
   { kind: 'warmup', names: ['暖场屏', '暖场画面', '暖场页面', '暖场', 'warmupscreen', 'warmuppage', 'warmup', 'prescreen', 'preshow', 'prelude'] },
   { kind: 'opening', names: ['开场屏', '开场画面', '开场页面', '开场', 'openingscreen', 'openingpage', 'opening'] },
+  { kind: 'interlude', names: ['过场屏', '过场画面', '过场页面', '过场', 'interludescreen', 'interludepage', 'interlude', 'transitionscreen', 'transitionpage'] },
   { kind: 'ending', names: ['结束屏', '结束画面', '结束页面', '结束', 'endingscreen', 'endingpage', 'ending', 'outroscreen', 'outropage', 'outro', 'finale'] },
 ];
 

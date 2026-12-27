@@ -31,14 +31,17 @@
         </div>
       </section>
 
-      <!-- 过场画面 -->
+      <!-- 过场画面（标题 / 副标题 / 背景 / 可选自定义 HTML 过场屏） -->
       <section id="interlude-screen" class="interlude-screen" aria-label="过场画面">
+        <div id="interlude-bg" class="interlude-bg"></div>
         <div class="grid-layer" aria-hidden="true"></div>
+        <div class="interlude-scrim"></div>
+        <iframe id="interlude-html-frame" class="overlay-html-frame interlude-html-frame" title="过场屏自定义内容" sandbox="allow-scripts allow-forms allow-modals allow-popups" tabindex="-1"></iframe>
         <div class="interlude-inner">
           <div class="interlude-kicker">节 目 即 将 开 始</div>
           <h1 id="interlude-title" class="interlude-title">XX 联欢会</h1>
           <div class="ornament ornament-interlude" aria-hidden="true"><span></span><i>◆</i><span></span></div>
-          <p class="interlude-sub">请稍候片刻</p>
+          <p id="interlude-subtitle" class="interlude-sub">请稍候片刻</p>
           <div class="interlude-dots" aria-hidden="true">·　·　·</div>
         </div>
       </section>

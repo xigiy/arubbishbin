@@ -73,6 +73,7 @@ cpSync(join(coreDir, 'ffmpeg-core.wasm'), join(distDir, 'ffmpeg', 'ffmpeg-core.w
 
 // 3. 复制静态文件（所有引用均为相对路径，适配 GitHub Pages 子路径）
 cpSync(join(root, 'index.html'), join(distDir, 'index.html'));
+cpSync(join(root, 'config-editor.html'), join(distDir, 'config-editor.html'));
 cpSync(join(root, 'styles', 'app.css'), join(distDir, 'assets', 'app.css'));
 mkdirSync(join(distDir, 'assets'), { recursive: true });
 
@@ -97,3 +98,4 @@ console.log(`  app.css ${(css.length / 1024).toFixed(1)} KB（gzip ${(gzipSync(c
 const coreWasm = readFileSync(join(distDir, 'ffmpeg', 'ffmpeg-core.wasm'));
 console.log(`  ffmpeg/ffmpeg-core.wasm ${(coreWasm.length / 1024 / 1024).toFixed(1)} MB（仅视频兜底解析时按需加载）`);
 console.log(`  .nojekyll ${existsSync(join(distDir, '.nojekyll')) ? '已生成' : '缺失'}`);
+console.log(`  config-editor.html ${existsSync(join(distDir, 'config-editor.html')) ? '已复制' : '缺失'}`);

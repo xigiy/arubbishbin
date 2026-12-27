@@ -35,6 +35,7 @@ jobs:
       - name: Verify dist
         run: |
           test -f dist/index.html
+          test -f dist/config-editor.html
           test -f dist/.nojekyll
           test -f dist/assets/app.js
           test -f dist/assets/app.css

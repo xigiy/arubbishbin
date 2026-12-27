@@ -149,7 +149,7 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
   const openingSection = E('section', { class: 'panel-section' },
     E('h3', { class: 'panel-section-title', text: '开场屏' }),
     E('p', { class: 'panel-section-desc', text: '位于暖场屏之后（未启用暖场屏时第一步）：中央显示主标题、副标题与「开始晚会」按钮，并循环播放开场音乐；未配置开场音乐时静音等待。' }),
-    field('主标题', openingTitleInput, { controlId: 'flow-opening-title' }),
+    field('主标题（过场屏未单独设置标题时沿用）', openingTitleInput, { controlId: 'flow-opening-title' }),
     field('副标题', openingSubtitleInput, { controlId: 'flow-opening-subtitle' }),
     E('div', { class: 'field-grid' },
       field('背景颜色', E('div', { class: 'color-control' }, openingColorInput, openingColorValue), { controlId: 'flow-opening-color' }),
@@ -161,6 +161,57 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
     })
   );
   body.appendChild(openingSection);
+
+  // ------------------------------------------------------------ 过场屏
+  const interludeTitleInput = E('input', {
+    class: 'text-input', type: 'text', id: 'flow-interlude-title', value: cfg.interludeTitle,
+    maxlength: 40, autocomplete: 'off',
+    placeholder: '留空沿用开场屏主标题；支持 %节目名% 等占位符',
+    onInput: (ev: Event) => app.updateConfig({ interludeTitle: (ev.target as HTMLInputElement).value }),
+  }) as HTMLInputElement;
+  const interludeSubtitleInput = E('input', {
+    class: 'text-input', type: 'text', id: 'flow-interlude-subtitle', value: cfg.interludeSubtitle,
+    maxlength: 60, autocomplete: 'off',
+    placeholder: '例如：下一个节目即将开始',
+    onInput: (ev: Event) => app.updateConfig({ interludeSubtitle: (ev.target as HTMLInputElement).value }),
+  }) as HTMLInputElement;
+  const interludeColorValue = E('span', { class: 'color-value', text: cfg.interludeBgColor.toUpperCase() });
+  const interludeColorInput = E('input', {
+    class: 'color-input', type: 'color', id: 'flow-interlude-color', value: cfg.interludeBgColor,
+    'aria-label': '过场屏背景颜色',
+    onInput: (ev: Event) => {
+      const v = (ev.target as HTMLInputElement).value;
+      interludeColorValue.textContent = v.toUpperCase();
+      app.updateConfig({ interludeBgColor: v });
+    },
+  }) as HTMLInputElement;
+  const interludeImageSelect = E('select', {
+    class: 'select-input', id: 'flow-interlude-image',
+    onChange: (ev: Event) => app.updateConfig({ interludeBgImageId: (ev.target as HTMLSelectElement).value || null }),
+  }) as HTMLSelectElement;
+  interludeImageSelect.appendChild(E('option', { value: '' }, images.length ? '— 不使用图片（纯色） —' : '— 暂无图片节目，先用纯色 —'));
+  mediaOptions(images).forEach((opt) => interludeImageSelect.appendChild(opt));
+  interludeImageSelect.value = cfg.interludeBgImageId && images.some((p) => p.id === cfg.interludeBgImageId) ? cfg.interludeBgImageId : '';
+
+  const interludeHtmlSelect = htmlOptions(cfg.interludeHtmlId);
+  interludeHtmlSelect.id = 'flow-interlude-html';
+  interludeHtmlSelect.addEventListener('change', () => app.updateConfig({ interludeHtmlId: interludeHtmlSelect.value || null }));
+
+  const interludeSection = E('section', { class: 'panel-section' },
+    E('h3', { class: 'panel-section-title', text: '过场屏' }),
+    E('p', { class: 'panel-section-desc', text: '节目之间（及点击开始晚会后）显示的过场画面。播放过场音乐，标题 / 副标题支持 %节目名%、%下一节目名% 等占位符（过场屏中的 %节目名% 表示当前位置 / 即将播放的节目）；按「下一个」开始播放当前位置节目。' }),
+    field('过场主标题（留空沿用开场屏主标题）', interludeTitleInput, { controlId: 'flow-interlude-title' }),
+    field('过场副标题', interludeSubtitleInput, { controlId: 'flow-interlude-subtitle' }),
+    E('div', { class: 'field-grid' },
+      field('背景颜色', E('div', { class: 'color-control' }, interludeColorInput, interludeColorValue), { controlId: 'flow-interlude-color' }),
+      field('背景图片（铺满屏幕）', interludeImageSelect, { controlId: 'flow-interlude-image' })
+    ),
+    field('高级：使用 HTML 作为过场屏内容', interludeHtmlSelect, {
+      controlId: 'flow-interlude-html',
+      hint: '选择后全屏 iframe 展示该 HTML，默认标题/副标题/背景与装饰边框暂时隐藏（始终保留顶部结束晚会按钮与控制台）。文件名含「过场屏 / interlude」的 HTML 会在导入时自动填入，可在此改选或清除。',
+    })
+  );
+  body.appendChild(interludeSection);
 
   // ------------------------------------------------------------ 结束屏
   const endingTitleInput = E('input', {

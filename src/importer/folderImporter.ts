@@ -9,6 +9,7 @@
 import {
   CHUNK_SIZE,
   blobMimeFor,
+  detectHtmlScreenKind,
   detectRoleFromPath,
   isScopedInterludeBaseName,
   isScopedInterludeFolderName,
@@ -61,10 +62,17 @@ export interface ScanWebItem {
 
 export type ScanItem = ScanFileItem | ScanWebItem;
 
+export interface ScannedConfigFile {
+  relativePath: string;
+  text: string;
+}
+
 export interface ScanResult {
   items: ScanItem[];
   ignored: number;
   totalBytes: number;
+  /** 顶层 config.txt 内容（只读文本，不写入缓存；导入后应用到流程配置） */
+  configs: ScannedConfigFile[];
 }
 
 export interface ImportOptions {
@@ -126,16 +134,30 @@ async function readTextSlice(file: File, maxBytes: number): Promise<string> {
   });
 }
 
-function parseUrlShortcut(text: string): string | null {
+export interface ParsedUrlShortcut {
+  url: string;
+  openMode: WebOpenMode;
+}
+
+/**
+ * 解析 .url 快捷方式：
+ *   URL=https://example.com/
+ *   type=iframe        （最后一行加这一句即改为 iframe 内嵌；不写则默认跳转新窗口）
+ */
+function parseUrlShortcut(text: string): ParsedUrlShortcut | null {
+  let url: string | null = null;
   const lineMatch = text.match(/^\s*URL\s*=\s*(.+?)\s*$/im);
   if (lineMatch && lineMatch[1]) {
-    const normalized = normalizeHttpUrl(lineMatch[1].replace(/^["']|["']$/g, ''));
-    if (normalized) return normalized;
+    url = normalizeHttpUrl(lineMatch[1].replace(/^["']|["']$/g, ''));
   }
-  // 兼容没有 [InternetShortcut] 头的极简文件：直接出现 http(s) 链接
-  const fallback = text.match(/https?:\/\/[^\s"'<>]+/i);
-  if (fallback) return normalizeHttpUrl(fallback[0]);
-  return null;
+  if (!url) {
+    // 兼容没有 [InternetShortcut] 头的极简文件：直接出现 http(s) 链接
+    const fallback = text.match(/https?:\/\/[^\s"'<>]+/i);
+    if (fallback) url = normalizeHttpUrl(fallback[0]);
+  }
+  if (!url) return null;
+  const iframeMode = /^[ \t]*type[ \t]*=[ \t]*iframe[ \t]*$/im.test(text.replace(/\r\n?/g, '\n'));
+  return { url, openMode: iframeMode ? 'iframe' : 'window' };
 }
 
 interface RawFile {
@@ -158,6 +180,8 @@ interface ScanEntry {
   isMidBreak: boolean;
   /** 角色音乐文件（音频/视频且命中角色规则），计算「中场」位置时不计入普通节目数量 */
   isRole: boolean;
+  /** 自动识别为自定义屏幕的 HTML（开场屏.html / 暖场屏.html 等），计算「中场」位置时不计入节目数量 */
+  isScreenAsset?: boolean;
   /** 节目文件夹主条目：展开时在它之前插入该文件夹的专属过场标记曲目 */
   folderKey?: string;
 }
@@ -194,18 +218,19 @@ function orderEntries(entries: ScanEntry[]): ScanEntry[] {
   const mids = entries.filter((e) => e.isMidBreak);
   if (!mids.length) return nonMid;
 
+  const isCounted = (e: ScanEntry): boolean => !e.isRole && !e.isScreenAsset;
   let normalCount = 0;
   for (let i = 0; i < nonMid.length; i++) {
-    if (!nonMid[i].isRole) normalCount++;
+    if (isCounted(nonMid[i])) normalCount++;
   }
   if (normalCount === 0) return nonMid.concat(mids);
 
-  // 找到第 round(normalCount / 2) 个普通节目之后的位置
-  const target = Math.round(normalCount / 2);
+  // 找到第 ceil(normalCount / 2) 个可计数节目之后的位置（如 6 个节目 → 第 3 个之后：1 2 3 过场 4 5 6）
+  const target = Math.ceil(normalCount / 2);
   let idx = 0;
   let seen = 0;
   while (idx < nonMid.length && seen < target) {
-    if (!nonMid[idx].isRole) seen++;
+    if (isCounted(nonMid[idx])) seen++;
     idx++;
   }
   return nonMid.slice(0, idx).concat(mids, nonMid.slice(idx));
@@ -258,8 +283,31 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
   const folderMains = new Map<string, RawFile[]>();
   const folderMarkers = new Map<string, RawFile[]>();
 
+  const configs: ScannedConfigFile[] = [];
+
   for (let i = 0; i < inputs.length; i++) {
-    const raw = await readRawFile(inputs[i]);
+    const input = inputs[i];
+    // 顶层 config.txt：读取文本用于应用流程配置，不写入缓存；子文件夹里的 config.txt 仍按不支持文件忽略
+    const inputFile = isPathEntry(input) ? input.file : input;
+    const inputPathRaw = isPathEntry(input) ? input.path : ((inputFile as any).webkitRelativePath as string | undefined);
+    const inputPath = typeof inputPathRaw === 'string' && inputPathRaw ? inputPathRaw : inputFile.name;
+    const inputSegs = splitPath(inputPath);
+    const inputName = inputSegs.length ? inputSegs[inputSegs.length - 1] : inputFile.name;
+    if (inputName.toLowerCase() === 'config.txt') {
+      const dirs = inputSegs.slice(0, -1);
+      if (dirs.length <= 1) {
+        try {
+          const text = await readTextSlice(inputFile, 256 * 1024);
+          configs.push({ relativePath: inputPath, text });
+        } catch (err) {
+          ignored++;
+        }
+      } else {
+        ignored++;
+      }
+      continue;
+    }
+    const raw = await readRawFile(input);
     if (!raw) {
       ignored++;
       continue;
@@ -310,20 +358,20 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
     const syn = parseFileNameSyntax(raw.baseNoExt);
     const displayName = syn.displayBase || raw.baseNoExt || raw.fileName;
     if (raw.type === 'web') {
-      let url: string | null = null;
+      let parsed: ParsedUrlShortcut | null = null;
       try {
         const text = await readTextSlice(raw.file, 64 * 1024);
-        url = parseUrlShortcut(text);
+        parsed = parseUrlShortcut(text);
       } catch (err) {
-        url = null;
+        parsed = null;
       }
-      if (!url) {
+      if (!parsed) {
         ignored++;
         continue;
       }
       let name = displayName;
       if (!name) {
-        try { name = new URL(url).hostname; } catch (err) { name = '网页'; }
+        try { name = new URL(parsed.url).hostname; } catch (err) { name = '网页'; }
       }
       entries.push({
         item: {
@@ -333,8 +381,8 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
           ext: raw.ext,
           type: 'web',
           group,
-          url,
-          openMode: 'window',
+          url: parsed.url,
+          openMode: parsed.openMode,
         },
         dirKey,
         baseName: raw.fileName,
@@ -346,6 +394,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
     }
     totalBytes += raw.file.size;
     const isRole = (raw.type === 'audio' || raw.type === 'video') && !!detectRoleFromPath(raw.relativePath);
+    const isScreenAsset = raw.type === 'html' && !!detectHtmlScreenKind(displayName);
     entries.push({
       item: {
         kind: 'file',
@@ -361,6 +410,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
       sortNumber: syn.sortNumber,
       isMidBreak: syn.isMidBreak && !isRole,
       isRole,
+      isScreenAsset,
     });
   }
 
@@ -405,14 +455,14 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
       const folderTag = folderPath;
       const single = entryMains.length === 1;
       if (raw.type === 'web') {
-        let url: string | null = null;
+        let parsed: ParsedUrlShortcut | null = null;
         try {
           const text = await readTextSlice(raw.file, 64 * 1024);
-          url = parseUrlShortcut(text);
+          parsed = parseUrlShortcut(text);
         } catch (err) {
-          url = null;
+          parsed = null;
         }
-        if (!url) {
+        if (!parsed) {
           ignored++;
           idx++;
           continue;
@@ -425,8 +475,8 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
             ext: raw.ext,
             type: 'web',
             group: meta.group,
-            url,
-            openMode: 'window',
+            url: parsed.url,
+            openMode: parsed.openMode,
             folderKey: folderTag,
             fromFolder: true,
           },
@@ -477,7 +527,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
     }
     items.push(e.item);
   }
-  return { items, ignored, totalBytes };
+  return { items, ignored, totalBytes, configs };
 }
 
 async function readSlice(file: File, start: number, end: number): Promise<ArrayBuffer> {
