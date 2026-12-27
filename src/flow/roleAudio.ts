@@ -198,6 +198,42 @@ export class RoleAudioPlayer {
     }
   }
 
+  /** 当前是否有音源且处于暂停（例如暖场倒计时结束暂停） */
+  isMediaPaused(): boolean {
+    return !!this.el.src && this.el.paused;
+  }
+
+  /** 暂停当前曲目但保留进度与音源（暖场倒计时结束时调用） */
+  pauseCurrent(): void {
+    if (!this.el.src) return;
+    this.cancelFade();
+    this.fadeFactor = 1;
+    this.applyVolume();
+    try { this.el.pause(); } catch (err) { /* ignore */ }
+  }
+
+  /** 从暂停处继续播放当前曲目（暖场屏「继续播放」）；成功返回 true */
+  async resumeCurrent(): Promise<boolean> {
+    if (!this.el.src || !this.el.paused) return false;
+    const gen = this.generation;
+    try {
+      this.applyVolume();
+      await this.el.play();
+      if (gen !== this.generation) return false;
+      this.blocked = false;
+      this.callbacks.onBlockedChange();
+      void this.fadeTo(1, 250);
+      return true;
+    } catch (err) {
+      if (gen !== this.generation) return false;
+      if (isNotAllowedError(err)) {
+        this.blocked = true;
+        this.callbacks.onBlockedChange();
+      }
+      return false;
+    }
+  }
+
   /** 淡出并彻底释放当前角色音乐（例如节目开始播放前） */
   async fadeOutAndStop(duration = 600): Promise<void> {
     this.previewing = false;

@@ -7,19 +7,21 @@
 //   3. 进入 PLAYING 前先 await rolePlayer.fadeOutAndStop()；进入过场/结束前先 release() 节目播放器；
 //   4. 试听复用角色音乐 <audio>，期间不允许节目正在发声。
 
-import type { AppApi, OpeningAudioUi } from './appTypes';
+import type { AppApi, OpeningAudioUi, WarmupUi } from './appTypes';
 import {
   ROLE_CONFIG_KEY,
   ROLE_LABEL,
   ROLE_ORDER,
   createDefaultFlowConfig,
   createDefaultState,
+  detectHtmlScreenKind,
   detectRoleFromPath,
   getRoleConfig,
   isMediaProgram,
   normalizeFlowConfig,
   normalizePersistedState,
 } from './constants';
+import { parseFileNameSyntax } from './naming';
 import type {
   FlowConfig,
   ImportProgress,
@@ -34,7 +36,7 @@ import type {
   SupportInfo,
 } from './types';
 import * as repo from './storage/repository';
-import { assembleBlobFromChunks } from './storage/repository';
+import { assembleBlobFromChunks, sanitizeProgramInterludes } from './storage/repository';
 import { detectSupport } from './importer/capability';
 import { importItems, scanFolderFiles } from './importer/folderImporter';
 import type { ImportResult } from './importer/folderImporter';
@@ -59,9 +61,22 @@ class StageApp implements AppApi {
   private currentProgramId: string | null = null;
   private endingClosed = false;
   private audioOnly = false;
-  /** 开场屏上已点击「开始晚会」并正在播放开场音乐（等待再次点击 / 播完进入过场） */
-  private openingMusicActive = false;
   private state: PersistedState = createDefaultState();
+
+  /** 当前过场音乐来源节目（该节目配置了专属过场音乐时优先使用其候选曲目） */
+  private interludeOwnerId: string | null = null;
+  /** 所有被引用为节目专属过场音乐的隐藏曲目 id（用于从节目单排除） */
+  private interludeMarkerIds = new Set<string>();
+
+  // 暖场屏（位于开场屏之前）：顺序播放、倒计时
+  private warmupSeqIndex = 0;
+  private warmupPlaylistDone = false;
+  private warmupCountdownDone = false;
+  private warmupPausedByCountdown = false;
+  private warmupCountdownTotal = 0;
+  private warmupCountdownRemaining = 0;
+  private warmupCountdownEndAt = 0;
+  private warmupCountdownTimer: number | null = null;
 
   /** 当前阶段已选中的角色曲目（多候选时只在进入该阶段时随机一次，调音量等不换曲） */
   private rolePick: { role: RoleName; program: Program } | null = null;
@@ -224,6 +239,7 @@ class StageApp implements AppApi {
 
   private async loadAndRestore(): Promise<void> {
     let configDirty = false;
+    let programsDirty = false;
     let loaded = false;
     try {
       const results = await Promise.all([
@@ -236,6 +252,7 @@ class StageApp implements AppApi {
       this.state = normalizePersistedState(results[2]);
       if (!results[1]) configDirty = true;
       if (repo.sanitizeFlowConfig(this.config, this.programs)) configDirty = true;
+      if (sanitizeProgramInterludes(this.programs)) programsDirty = true;
       loaded = true;
     } catch (err) {
       console.error(err);
@@ -251,6 +268,9 @@ class StageApp implements AppApi {
     if (loaded && configDirty) {
       repo.saveMeta('flowConfig', this.config).catch(() => { /* 忽略持久化失败 */ });
     }
+    if (loaded && programsDirty) {
+      repo.putPrograms(this.programs).catch(() => { /* 忽略持久化失败 */ });
+    }
     // 恢复悬浮窗上次的模式与位置（详细模式会挂载动态分区，之后 restoreStage 再按阶段调整）
     this.panels.restoreMode();
     this.restoreStage();
@@ -258,24 +278,23 @@ class StageApp implements AppApi {
 
   private restoreStage(): void {
     const saved = this.state;
+    this.resetWarmupPlayback();
+    this.interludeOwnerId = null;
     if (!this.programs.length) {
       this.stage = 'OPENING';
       this.currentProgramId = null;
       this.endingClosed = false;
       this.audioOnly = false;
-      this.openingMusicActive = false;
       this.rolePick = null;
       this.state = createDefaultState();
       this.renderAll();
       return;
     }
 
-    // 开场屏的「开场音乐播放中」是临时状态，刷新后重新从暖场 / 开场屏等待开始
-    this.openingMusicActive = false;
+    // 开场 / 暖场阶段属于等待态，刷新后回到初始屏幕（暖场屏 → 开场屏）重新计时
     this.rolePick = null;
-
-    // 控制台悬浮窗默认收起；只有恢复到过场阶段时才展开，方便直接点节目
     let stage: Stage = saved.stage;
+    if (stage === 'OPENING' || stage === 'WARMUP') stage = this.initialStage();
     const savedCurrent = saved.currentProgramId ? this.getProgram(saved.currentProgramId) || null : null;
     let current: Program | null = savedCurrent;
     if (stage === 'PLAYING' && (!current || (current.type === 'web' && current.openMode === 'window'))) {
@@ -297,6 +316,7 @@ class StageApp implements AppApi {
         currentTime: Math.max(0, saved.currentTime || 0),
         endingClosed: false,
         audioOnly: this.audioOnly,
+        interludeOwnerId: null,
       };
       if (!this.clearing) repo.saveMeta('appState', this.state).catch(() => { /* ignore */ });
       this.renderAll();
@@ -312,8 +332,13 @@ class StageApp implements AppApi {
     }
 
     if (stage === 'INTERLUDE') {
+      if (saved.interludeOwnerId && !this.getProgram(saved.interludeOwnerId)) this.interludeOwnerId = null;
+      else this.interludeOwnerId = saved.interludeOwnerId || null;
       this.panels.open('programs');
-      this.state = { stage: 'INTERLUDE', currentProgramId: null, currentTime: 0, endingClosed: false, audioOnly: this.audioOnly };
+      this.state = {
+        stage: 'INTERLUDE', currentProgramId: null, currentTime: 0, endingClosed: false,
+        audioOnly: this.audioOnly, interludeOwnerId: this.interludeOwnerId,
+      };
       this.renderAll();
       this.persistStateNow();
       this.syncRoleForStage();
@@ -321,7 +346,10 @@ class StageApp implements AppApi {
     }
 
     if (stage === 'ENDING') {
-      this.state = { stage: 'ENDING', currentProgramId: null, currentTime: 0, endingClosed: this.endingClosed, audioOnly: this.audioOnly };
+      this.state = {
+        stage: 'ENDING', currentProgramId: null, currentTime: 0, endingClosed: this.endingClosed,
+        audioOnly: this.audioOnly, interludeOwnerId: null,
+      };
       this.renderAll();
       this.persistStateNow();
       this.syncOverlayAssets();
@@ -329,13 +357,17 @@ class StageApp implements AppApi {
       return;
     }
 
-    // 默认：OPENING（开场屏）
-    this.stage = 'OPENING';
+    // 暖场屏 / 开场屏
+    this.stage = stage;
     this.currentProgramId = null;
     this.endingClosed = false;
-    this.state = { stage: 'OPENING', currentProgramId: null, currentTime: 0, endingClosed: false, audioOnly: this.audioOnly };
+    this.state = {
+      stage, currentProgramId: null, currentTime: 0, endingClosed: false,
+      audioOnly: this.audioOnly, interludeOwnerId: null,
+    };
+    if (stage === 'WARMUP') this.startWarmupCountdown();
     this.renderAll();
-    this.persistStateNow();
+    this.persistStateNow({ currentTime: 0 });
     this.syncOverlayAssets();
     this.syncRoleForStage();
   }
@@ -373,9 +405,10 @@ class StageApp implements AppApi {
     return out;
   }
 
-  /** 角色音乐（路径识别为角色文件夹/文件名，或被配置为任一角色曲目）只在流程设置与缓存管理中管理，不进节目单 */
+  /** 角色音乐（路径识别为角色文件夹/文件名、被配置为任一角色曲目，或为节目专属过场隐藏曲目）不进节目单 */
   private isRoleMusicProgram(program: Program): boolean {
     if (!isMediaProgram(program)) return false;
+    if (program.scopedRole === 'interlude' || this.interludeMarkerIds.has(program.id)) return true;
     if (detectRoleFromPath(program.relativePath)) return true;
     for (let i = 0; i < ROLE_ORDER.length; i++) {
       const track = getRoleConfig(this.config, ROLE_ORDER[i]);
@@ -418,12 +451,28 @@ class StageApp implements AppApi {
 
   getRoleLabels(programId: string): string[] {
     const labels: string[] = [];
+    const p = this.getProgram(programId);
+    if (p && p.scopedRole === 'interlude') labels.push('节目过场');
+    if (this.config.warmupHtmlId === programId) labels.push('暖场屏');
+    if (this.config.openingHtmlId === programId) labels.push('开场屏');
+    if (this.config.endingHtmlId === programId) labels.push('结束屏');
     for (let i = 0; i < ROLE_ORDER.length; i++) {
       const role = ROLE_ORDER[i];
       const track = this.config[ROLE_CONFIG_KEY[role]];
       if (track.programIds.indexOf(programId) !== -1) labels.push(ROLE_LABEL[role]);
     }
     return labels;
+  }
+
+  getProgramInterludes(programId: string): Program[] {
+    const owner = this.getProgram(programId);
+    if (!owner || !Array.isArray(owner.interludeIds)) return [];
+    const out: Program[] = [];
+    for (let i = 0; i < owner.interludeIds.length; i++) {
+      const p = this.getProgram(owner.interludeIds[i]);
+      if (p && isMediaProgram(p) && out.indexOf(p) === -1) out.push(p);
+    }
+    return out;
   }
 
   getRoleProgram(role: RoleName): Program | null {
@@ -455,21 +504,6 @@ class StageApp implements AppApi {
     return this.roleCandidates(role).length > 0;
   }
 
-  /** 从候选曲目中选一首；多首时随机且尽量避免与上一次相同 */
-  private chooseRoleProgram(role: RoleName): Program | null {
-    const list = this.roleCandidates(role);
-    if (!list.length) return null;
-    let pick = list[0];
-    if (list.length > 1) {
-      const last = this.lastRolePickId[role];
-      const pool = list.filter((p) => p.id !== last);
-      const source = pool.length ? pool : list;
-      pick = source[Math.floor(Math.random() * source.length)];
-    }
-    this.lastRolePickId[role] = pick.id;
-    return pick;
-  }
-
   canMoveProgram(id: string, dir: -1 | 1): boolean {
     const program = this.getProgram(id);
     if (!program) return false;
@@ -494,20 +528,41 @@ class StageApp implements AppApi {
   }
 
   getOpeningAudioUi(): OpeningAudioUi {
-    // 开场屏：优先播放暖场音乐；未配置暖场时由开场音乐顶上。
-    // 同时配置了暖场与开场时，点击「开始晚会」先切到开场音乐，再次点击或播完再进入过场。
-    const hasWarmup = this.hasRoleTrack('warmup');
-    const role: RoleName = this.openingMusicActive || !hasWarmup ? 'opening' : 'warmup';
-    const hasTrack = this.stage === 'OPENING' && this.hasRoleTrack(role);
+    // 暖场屏已独立位于开场屏之前；开场屏只负责开场音乐（未配置时静音等待点击「开始晚会」）。
+    const cfg = getRoleConfig(this.config, 'opening');
+    return {
+      hasTrack: this.stage === 'OPENING' && this.hasRoleTrack('opening'),
+      hint: this.stage === 'OPENING' && this.rolePlayer.isBlockedFor('opening'),
+      muted: this.rolePlayer.isMuted(),
+      volume: cfg.volume,
+      role: 'opening',
+      roleLabel: ROLE_LABEL.opening,
+      openingMusicActive: false,
+      warmupActive: false,
+    };
+  }
+
+  getWarmupUi(): WarmupUi {
+    const cfg = getRoleConfig(this.config, 'warmup');
+    const candidates = this.roleCandidates('warmup');
+    const picked = this.rolePick && this.rolePick.role === 'warmup' ? this.rolePick.program : null;
+    const hasTrack = this.stage === 'WARMUP' && candidates.length > 0;
+    const blocked = this.stage === 'WARMUP' && this.rolePlayer.isBlockedFor('warmup');
+    const paused = hasTrack && this.rolePlayer.isMediaPaused() && !blocked;
     return {
       hasTrack,
-      hint: this.stage === 'OPENING' && this.rolePlayer.isBlockedFor(role),
+      hint: blocked && !this.warmupCountdownDone,
       muted: this.rolePlayer.isMuted(),
-      volume: getRoleConfig(this.config, role).volume,
-      role,
-      roleLabel: ROLE_LABEL[role],
-      openingMusicActive: this.openingMusicActive,
-      warmupActive: this.stage === 'OPENING' && !this.openingMusicActive && hasWarmup,
+      volume: cfg.volume,
+      roleLabel: ROLE_LABEL.warmup,
+      countdownTotal: this.warmupCountdownTotal,
+      countdownRemaining: this.warmupCountdownRemaining,
+      countdownDone: this.warmupCountdownDone,
+      musicPaused: paused && (this.warmupPausedByCountdown || this.warmupPlaylistDone),
+      musicPlaying: hasTrack && this.rolePlayer.getCurrentRole() === 'warmup' && !paused && !blocked && !this.warmupPlaylistDone,
+      trackCount: candidates.length,
+      playlistDone: this.warmupPlaylistDone,
+      currentName: picked ? picked.name : '',
     };
   }
 
@@ -522,6 +577,18 @@ class StageApp implements AppApi {
 
   getOpeningHtmlUrl(): string | null {
     const id = this.config.openingHtmlId;
+    if (!id) return null;
+    return this.htmlUrls.get(id) || null;
+  }
+
+  getWarmupHtmlUrl(): string | null {
+    const id = this.config.warmupHtmlId;
+    if (!id) return null;
+    return this.htmlUrls.get(id) || null;
+  }
+
+  getEndingHtmlUrl(): string | null {
+    const id = this.config.endingHtmlId;
     if (!id) return null;
     return this.htmlUrls.get(id) || null;
   }
@@ -546,23 +613,59 @@ class StageApp implements AppApi {
     try { this.folderInput.click(); } catch (err) { this.toast('无法打开文件夹选择框：' + errMessage(err), 'error'); }
   }
 
-  startShow(): void {
-    if (this.stage !== 'OPENING' || !this.programs.length) return;
-    // 同时配置了「暖场音乐」与「开场音乐」时：
-    // 第一次点击「开始晚会」先切到开场音乐（暖场淡出），再次点击或开场音乐播完进入过场。
-    if (!this.openingMusicActive && this.hasRoleTrack('warmup') && this.hasRoleTrack('opening')) {
-      this.openingMusicActive = true;
+  /** 暖场屏 → 开场屏（淡出暖场音乐，开始开场音乐） */
+  enterOpeningScreen(): void {
+    if (this.stage !== 'WARMUP' || !this.programs.length) return;
+    if (this.previewRole) this.abortPreview();
+    this.resetWarmupPlayback();
+    this.rolePick = null;
+    this.stage = 'OPENING';
+    this.currentProgramId = null;
+    this.endingClosed = false;
+    this.interludeOwnerId = null;
+    this.lastEscAt = 0;
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    this.syncRoleForStage();
+  }
+
+  /** 暖场倒计时结束暂停音乐后，用户手动继续播放 */
+  resumeWarmupMusic(): void {
+    if (this.stage !== 'WARMUP' || !this.hasRoleTrack('warmup')) return;
+    if (!this.warmupPausedByCountdown && !this.warmupPlaylistDone) return;
+    if (this.warmupPlaylistDone) {
+      this.resetWarmupSequence();
+      this.warmupSeqIndex = 0;
+    }
+    this.warmupPausedByCountdown = false;
+    if (this.rolePlayer.isMediaPaused()) {
+      void this.rolePlayer.resumeCurrent().then((ok) => {
+        if (!ok && this.stage === 'WARMUP') {
+          // 音源不可用或被释放时重新加载当前暖场曲目
+          this.rolePick = null;
+          this.syncRoleForStage();
+        }
+        if (this.initialized) {
+          this.stageView.render();
+          this.panels.updateChrome();
+        }
+      });
+    } else {
       this.rolePick = null;
       this.syncRoleForStage();
-      this.renderAll();
-      return;
     }
-    this.openingMusicActive = false;
+    this.stageView.render();
+    this.panels.updateChrome();
+  }
+
+  startShow(): void {
+    if (this.stage !== 'OPENING' || !this.programs.length) return;
     this.rolePick = null;
     this.playToken++;
     this.stage = 'INTERLUDE';
     this.currentProgramId = null;
     this.endingClosed = false;
+    this.interludeOwnerId = null;
     this.lastEscAt = 0;
     // 进入过场时自动展开控制台并定位到节目单，方便直接点选下一个节目
     this.panels.open('programs');
@@ -589,7 +692,8 @@ class StageApp implements AppApi {
     this.currentProgramId = program.id;
     this.stage = 'PLAYING';
     this.endingClosed = false;
-    this.openingMusicActive = false;
+    this.interludeOwnerId = null;
+    this.resetWarmupPlayback();
     // 离开当前角色阶段后清空已选曲目，下次再过场时重新随机
     this.rolePick = null;
     this.lastEscAt = 0;
@@ -633,7 +737,7 @@ class StageApp implements AppApi {
 
   stopCurrent(): void {
     if (this.stage !== 'PLAYING') return;
-    this.enterInterlude();
+    this.enterInterlude(this.currentProgramId);
   }
 
   retryCurrent(): void {
@@ -718,7 +822,7 @@ class StageApp implements AppApi {
     this.endingClosed = false;
     this.stage = 'INTERLUDE';
     this.currentProgramId = null;
-    this.openingMusicActive = false;
+    this.interludeOwnerId = null;
     this.rolePick = null;
     this.lastEscAt = 0;
     // 返回过场时自动展开控制台并定位到节目单
@@ -747,12 +851,13 @@ class StageApp implements AppApi {
     this.syncRoleForStage();
   }
 
-  private enterInterlude(): void {
+  private enterInterlude(ownerProgramId: string | null = null): void {
     this.playToken++;
     this.currentProgramId = null;
     this.stage = 'INTERLUDE';
     this.endingClosed = false;
-    this.openingMusicActive = false;
+    this.interludeOwnerId = ownerProgramId && this.getProgram(ownerProgramId) ? ownerProgramId : null;
+    this.resetWarmupPlayback();
     this.rolePick = null;
     // 回到过场时自动展开控制台并定位到节目单，方便直接点下一个节目
     this.panels.open('programs');
@@ -769,7 +874,8 @@ class StageApp implements AppApi {
     this.currentProgramId = null;
     this.stage = 'ENDING';
     this.endingClosed = false;
-    this.openingMusicActive = false;
+    this.interludeOwnerId = null;
+    this.resetWarmupPlayback();
     this.rolePick = null;
     this.lastEscAt = 0;
     // 结束屏时收起控制台
@@ -792,7 +898,7 @@ class StageApp implements AppApi {
         return;
       }
     }
-    this.enterInterlude();
+    this.enterInterlude(programId);
   }
 
   private openExternalProgram(program: Program): void {
@@ -850,14 +956,18 @@ class StageApp implements AppApi {
     this.config = { ...this.config, [key]: next } as FlowConfig;
     this.saveConfigSoon();
     if (candidatesChanged) {
-      // 候选列表变化后重新选曲（若原曲仍在候选中则保留）
-      if (this.rolePick && this.rolePick.role === role && nextIds.indexOf(this.rolePick.program.id) === -1) {
+      // 候选列表变化后重新选曲（若原曲仍在候选中则保留）；暖场曲目池变化时顺序播放重新从第一首开始
+      if (role === 'warmup') {
+        this.resetWarmupSequence();
+        this.rolePick = null;
+      } else if (this.rolePick && this.rolePick.role === role && nextIds.indexOf(this.rolePick.program.id) === -1) {
         this.rolePick = null;
       }
       this.programList.render();
       this.panels.refreshIfOpen();
     }
     // 若当前正在播放该角色，RolePlayer 会原地更新音量/循环，不重新加载
+    this.syncInitialStage();
     this.syncRoleForStage();
     this.stageView.render();
     this.panels.updateChrome();
@@ -926,59 +1036,89 @@ class StageApp implements AppApi {
   }
 
   private readonly handleRoleEnded = (role: RoleName): void => {
-    // 开场音乐作为「开始晚会」后的过渡播放且未开启循环：播完自动进入过场
-    if (role === 'opening' && this.stage === 'OPENING' && this.openingMusicActive) {
-      this.enterInterlude();
+    if (role === 'warmup' && this.stage === 'WARMUP') {
+      this.handleWarmupTrackEnded();
       return;
     }
-    // 过场 / 结束 / 暖场未开启循环时停在静音状态，等待人工操作
+    // 开场 / 过场 / 结束未开启循环时停在静音状态，等待人工操作
     this.stageView.render();
+    this.panels.updateChrome();
   };
 
-  private syncRoleForStage(): void {
-    if (!this.initialized || this.previewRole) return;
-    let role: RoleName | null = null;
-    if (this.programs.length) {
-      if (this.stage === 'OPENING') {
-        // 开场屏优先暖场音乐；未配置暖场（或已进入开场音乐阶段）时用开场音乐
-        role = this.openingMusicActive || !this.hasRoleTrack('warmup') ? 'opening' : 'warmup';
-      } else if (this.stage === 'INTERLUDE' && this.config.interludeEnabled) {
-        role = 'interlude';
-      } else if (this.stage === 'ENDING' && !this.endingClosed) {
-        role = 'ending';
+  /** 暖场音乐按顺序播放：单首播完推进到下一首（循环开启时回到第一首） */
+  private handleWarmupTrackEnded(): void {
+    const cfg = getRoleConfig(this.config, 'warmup');
+    const candidates = this.roleCandidates('warmup');
+    if (this.config.warmupSequential && candidates.length > 1) {
+      const pickedId = this.rolePick ? this.rolePick.program.id : '';
+      let idx = -1;
+      for (let i = 0; i < candidates.length; i++) {
+        if (candidates[i].id === pickedId) { idx = i; break; }
       }
-    }
-    if (!role) {
+      if (idx < 0) idx = this.warmupSeqIndex;
+      let next = idx + 1;
+      if (next >= candidates.length) {
+        if (!cfg.loop) {
+          this.warmupPlaylistDone = true;
+          this.rolePick = null;
+          void this.rolePlayer.setRole(null, null, null);
+          this.stageView.render();
+          this.panels.updateChrome();
+          return;
+        }
+        next = 0;
+      }
+      this.warmupSeqIndex = next;
       this.rolePick = null;
-      void this.rolePlayer.setRole(null, null, null);
+      this.syncRoleForStage();
+      this.stageView.render();
       this.panels.updateChrome();
       return;
     }
-    const candidates = this.roleCandidates(role);
+    if (!cfg.loop) {
+      this.warmupPlaylistDone = true;
+      this.rolePick = null;
+      void this.rolePlayer.setRole(null, null, null);
+    }
+    this.stageView.render();
+    this.panels.updateChrome();
+  }
+
+  private pickFromPool(role: RoleName, list: Program[]): Program | null {
+    if (!list.length) return null;
+    let pick = list[0];
+    if (list.length > 1) {
+      const last = this.lastRolePickId[role];
+      const pool = list.filter((p) => p.id !== last);
+      const source = pool.length ? pool : list;
+      pick = source[Math.floor(Math.random() * source.length)];
+    }
+    this.lastRolePickId[role] = pick.id;
+    return pick;
+  }
+
+  private stopRolePlayback(): void {
+    this.rolePick = null;
+    void this.rolePlayer.setRole(null, null, null);
+    this.panels.updateChrome();
+  }
+
+  private syncSingleRole(role: RoleName, candidates: Program[]): void {
     if (!candidates.length) {
-      this.rolePick = null;
-      void this.rolePlayer.setRole(null, null, null);
-      this.panels.updateChrome();
+      this.stopRolePlayback();
       return;
     }
-    // 同一阶段内复用已选中的曲目（改音量 / 循环 / 开关时不会重新随机或重载）；
-    // 进入新的阶段（rolePick 被清空或角色不同）时再随机选一首。
     let program: Program | null = null;
     if (this.rolePick && this.rolePick.role === role) {
       const pickedId = this.rolePick.program.id;
       for (let i = 0; i < candidates.length; i++) {
-        if (candidates[i].id === pickedId) {
-          program = candidates[i];
-          break;
-        }
+        if (candidates[i].id === pickedId) { program = candidates[i]; break; }
       }
     }
     if (!program) {
-      program = this.chooseRoleProgram(role);
+      program = this.pickFromPool(role, candidates);
       if (!program) {
-        this.rolePick = null;
-        void this.rolePlayer.setRole(null, null, null);
-        this.panels.updateChrome();
+        this.stopRolePlayback();
         return;
       }
       this.rolePick = { role, program };
@@ -992,6 +1132,219 @@ class StageApp implements AppApi {
     this.panels.updateChrome();
   }
 
+  /** 暖场屏角色音乐：支持按顺序播放下一条 / 随机；倒计时结束时由 tick 暂停 */
+  private syncWarmupMusic(): void {
+    const candidates = this.roleCandidates('warmup');
+    if (!candidates.length || this.warmupPlaylistDone) {
+      this.stopRolePlayback();
+      return;
+    }
+    const cfg = getRoleConfig(this.config, 'warmup');
+    let program: Program | null = null;
+    if (this.rolePick && this.rolePick.role === 'warmup') {
+      const pickedId = this.rolePick.program.id;
+      for (let i = 0; i < candidates.length; i++) {
+        if (candidates[i].id === pickedId) { program = candidates[i]; break; }
+      }
+    }
+    if (!program) {
+      if (this.config.warmupSequential) {
+        let idx = this.warmupSeqIndex;
+        if (idx < 0 || idx >= candidates.length) idx = 0;
+        this.warmupSeqIndex = idx;
+        program = candidates[idx];
+      } else {
+        program = this.pickFromPool('warmup', candidates);
+      }
+      if (!program) {
+        this.stopRolePlayback();
+        return;
+      }
+      this.rolePick = { role: 'warmup', program };
+    }
+    const loop = this.config.warmupSequential && candidates.length > 1 ? false : cfg.loop;
+    void this.rolePlayer.setRole('warmup', program, {
+      loop,
+      volume: cfg.volume,
+      outputId: this.config.audioOutputId,
+    }).then(() => {
+      // 若倒计时在加载期间已结束，加载完成后立即暂停（保持当前曲目与进度）
+      if (this.stage === 'WARMUP' && this.warmupPausedByCountdown) this.rolePlayer.pauseCurrent();
+      if (this.initialized) this.panels.updateChrome();
+    });
+    this.panels.updateChrome();
+  }
+
+  /** 过场角色音乐：当前节目配置了专属过场音乐时优先使用其候选曲目，否则回退全局过场 */
+  private syncInterludeMusic(): void {
+    const cfg = getRoleConfig(this.config, 'interlude');
+    let candidates: Program[] = [];
+    if (this.interludeOwnerId) candidates = this.getProgramInterludes(this.interludeOwnerId);
+    if (!candidates.length) candidates = this.roleCandidates('interlude');
+    if (!candidates.length) {
+      this.stopRolePlayback();
+      return;
+    }
+    let program: Program | null = null;
+    if (this.rolePick && this.rolePick.role === 'interlude') {
+      const pickedId = this.rolePick.program.id;
+      for (let i = 0; i < candidates.length; i++) {
+        if (candidates[i].id === pickedId) { program = candidates[i]; break; }
+      }
+    }
+    if (!program) {
+      program = this.pickFromPool('interlude', candidates);
+      if (!program) {
+        this.stopRolePlayback();
+        return;
+      }
+      this.rolePick = { role: 'interlude', program };
+    }
+    void this.rolePlayer.setRole('interlude', program, {
+      loop: cfg.loop,
+      volume: cfg.volume,
+      outputId: this.config.audioOutputId,
+    });
+    this.panels.updateChrome();
+  }
+
+  private syncRoleForStage(): void {
+    if (!this.initialized || this.previewRole) return;
+    let role: RoleName | null = null;
+    if (this.programs.length) {
+      if (this.stage === 'WARMUP') {
+        role = 'warmup';
+      } else if (this.stage === 'OPENING') {
+        role = this.hasRoleTrack('opening') ? 'opening' : null;
+      } else if (this.stage === 'INTERLUDE' && this.config.interludeEnabled) {
+        role = 'interlude';
+      } else if (this.stage === 'ENDING' && !this.endingClosed) {
+        role = 'ending';
+      }
+    }
+    if (!role) {
+      this.stopRolePlayback();
+      return;
+    }
+    if (role === 'warmup') {
+      this.syncWarmupMusic();
+      return;
+    }
+    if (role === 'interlude') {
+      this.syncInterludeMusic();
+      return;
+    }
+    this.syncSingleRole(role, this.roleCandidates(role));
+  }
+
+  // ================================================================ 暖场屏：初始阶段与倒计时
+
+  private hasWarmupScreen(): boolean {
+    if (!this.programs.length) return false;
+    if (this.hasRoleTrack('warmup')) return true;
+    const id = this.config.warmupHtmlId;
+    if (id) {
+      const p = this.getProgram(id);
+      if (p && p.type === 'html') return true;
+    }
+    return false;
+  }
+
+  private initialStage(): Stage {
+    return this.hasWarmupScreen() ? 'WARMUP' : 'OPENING';
+  }
+
+  private resetWarmupSequence(): void {
+    this.warmupSeqIndex = 0;
+    this.warmupPlaylistDone = false;
+  }
+
+  private stopWarmupCountdown(): void {
+    if (this.warmupCountdownTimer !== null) {
+      window.clearInterval(this.warmupCountdownTimer);
+      this.warmupCountdownTimer = null;
+    }
+  }
+
+  private resetWarmupPlayback(): void {
+    this.stopWarmupCountdown();
+    this.resetWarmupSequence();
+    this.warmupCountdownDone = false;
+    this.warmupPausedByCountdown = false;
+    this.warmupCountdownTotal = 0;
+    this.warmupCountdownRemaining = 0;
+    this.warmupCountdownEndAt = 0;
+  }
+
+  private startWarmupCountdown(): void {
+    const wasPaused = this.warmupPausedByCountdown;
+    this.stopWarmupCountdown();
+    const total = clamp(Math.round(this.config.warmupCountdownSec || 0), 0, 86400);
+    this.warmupCountdownTotal = total;
+    this.warmupCountdownDone = false;
+    this.warmupPausedByCountdown = false;
+    if (total <= 0) {
+      this.warmupCountdownRemaining = 0;
+      this.warmupCountdownEndAt = 0;
+    } else {
+      this.warmupCountdownEndAt = Date.now() + total * 1000;
+      this.warmupCountdownRemaining = total;
+      this.warmupCountdownTimer = window.setInterval(() => this.tickWarmupCountdown(), 250);
+    }
+    if (wasPaused && this.rolePlayer.isMediaPaused()) {
+      void this.rolePlayer.resumeCurrent().then((ok) => {
+        if (ok && this.initialized) {
+          this.stageView.render();
+          this.panels.updateChrome();
+        }
+      });
+    }
+  }
+
+  private tickWarmupCountdown(): void {
+    if (this.stage !== 'WARMUP') {
+      this.stopWarmupCountdown();
+      return;
+    }
+    const ms = this.warmupCountdownEndAt - Date.now();
+    const remain = Math.max(0, Math.ceil(ms / 1000));
+    if (remain !== this.warmupCountdownRemaining) {
+      this.warmupCountdownRemaining = remain;
+      this.stageView.render();
+      this.panels.updateChrome();
+    }
+    if (ms <= 0) {
+      this.warmupCountdownRemaining = 0;
+      this.warmupCountdownDone = true;
+      this.stopWarmupCountdown();
+      if (this.hasRoleTrack('warmup')) {
+        this.warmupPausedByCountdown = true;
+        if (this.rolePlayer.getCurrentRole() === 'warmup') this.rolePlayer.pauseCurrent();
+      }
+      this.stageView.render();
+      this.panels.updateChrome();
+    }
+  }
+
+  /** 在暖场屏 / 开场屏等待阶段，配置变化后让初始屏幕与「是否配置暖场」保持一致 */
+  private syncInitialStage(): void {
+    if (!this.initialized || !this.programs.length) return;
+    if (this.stage !== 'WARMUP' && this.stage !== 'OPENING') return;
+    const target = this.initialStage();
+    if (target === this.stage) return;
+    this.stage = target;
+    this.currentProgramId = null;
+    this.endingClosed = false;
+    this.interludeOwnerId = null;
+    this.rolePick = null;
+    this.lastEscAt = 0;
+    this.resetWarmupPlayback();
+    if (target === 'WARMUP') this.startWarmupCountdown();
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    this.syncRoleForStage();
+  }
+
   // ================================================================ AppApi：配置与音频输出
 
   updateConfig(patch: Partial<FlowConfig>): void {
@@ -999,8 +1352,20 @@ class StageApp implements AppApi {
     this.config = { ...this.config, ...patch };
     this.saveConfigSoon();
     this.syncOverlayAssets();
-    if (Object.prototype.hasOwnProperty.call(patch, 'interludeEnabled')) this.syncRoleForStage();
+    if (Object.prototype.hasOwnProperty.call(patch, 'warmupSequential') && this.stage === 'WARMUP') {
+      this.resetWarmupSequence();
+      this.rolePick = null;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'warmupCountdownSec') && this.stage === 'WARMUP') {
+      this.startWarmupCountdown();
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'interludeEnabled')
+      || Object.prototype.hasOwnProperty.call(patch, 'warmupSequential')) {
+      this.syncRoleForStage();
+    }
+    this.syncInitialStage();
     this.stageView.render();
+    this.panels.updateChrome();
   }
 
   async setAudioOutput(deviceId: string): Promise<void> {
@@ -1101,14 +1466,19 @@ class StageApp implements AppApi {
     this.sortPrograms();
     this.rebuildCaches();
     if (wasEmpty) {
-      this.stage = 'OPENING';
+      this.interludeOwnerId = null;
+      this.rolePick = null;
+      this.resetWarmupPlayback();
+      this.stage = this.initialStage();
       this.currentProgramId = null;
       this.endingClosed = false;
+      if (this.stage === 'WARMUP') this.startWarmupCountdown();
       this.persistStateNow({ currentTime: 0 });
       this.renderAll();
       this.syncOverlayAssets();
       this.syncRoleForStage();
     } else {
+      if (this.stage === 'OPENING' || this.stage === 'WARMUP') this.syncInitialStage();
       this.renderAll();
       this.panels.refreshIfOpen();
       this.syncRoleForStage();
@@ -1141,7 +1511,7 @@ class StageApp implements AppApi {
     program.openMode = updated.openMode;
     program.relativePath = updated.relativePath;
     if (active && urlOrModeChanged) {
-      this.enterInterlude();
+      this.enterInterlude(id);
     } else {
       this.renderAll();
       this.syncRoleForStage();
@@ -1169,61 +1539,107 @@ class StageApp implements AppApi {
     const program = this.getProgram(id);
     if (!program) return;
     if (this.previewRole) this.abortPreview();
+
+    // 同时删除该节目专属的过场音乐（除非被其它节目共享）
+    const delIds: string[] = [id];
+    const extras = Array.isArray(program.interludeIds) ? program.interludeIds : [];
+    for (let i = 0; i < extras.length; i++) {
+      const extraId = extras[i];
+      if (!extraId || delIds.indexOf(extraId) !== -1) continue;
+      if (!this.getProgram(extraId)) continue;
+      let shared = false;
+      for (let j = 0; j < this.programs.length; j++) {
+        const other = this.programs[j];
+        if (other.id === id || !Array.isArray(other.interludeIds)) continue;
+        if (other.interludeIds.indexOf(extraId) !== -1) { shared = true; break; }
+      }
+      if (!shared) delIds.push(extraId);
+    }
+    const delSet = new Set<string>(delIds);
     try {
-      await repo.deleteProgramWithChunks(id);
+      for (let i = 0; i < delIds.length; i++) {
+        await repo.deleteProgramWithChunks(delIds[i]);
+      }
     } catch (err) {
       this.toast('删除失败：' + errMessage(err), 'error');
       return;
     }
-    const wasCurrent = this.currentProgramId === id;
-    this.programs = this.programs.filter((p) => p.id !== id);
-    this.programMap.delete(id);
-    this.supportMap.delete(id);
-    this.invalidateOrder();
-    this.revokeAssetFor(id);
+    const wasCurrent = this.currentProgramId !== null && delSet.has(this.currentProgramId);
+    this.programs = this.programs.filter((p) => !delSet.has(p.id));
+    for (let i = 0; i < delIds.length; i++) this.revokeAssetFor(delIds[i]);
+    this.rebuildCaches();
 
-    // 清理流程配置中对该节目的引用（候选曲目里移除；被删除的角色音乐自动置空）
+    // 其它节目若仍引用已删除的专属过场曲目，一并移除引用
+    let programsChanged = false;
+    const dirtyOwners: Program[] = [];
+    for (let i = 0; i < this.programs.length; i++) {
+      const p = this.programs[i];
+      if (!Array.isArray(p.interludeIds)) continue;
+      const next = p.interludeIds.filter((x) => !delSet.has(x));
+      if (next.length === p.interludeIds.length) continue;
+      programsChanged = true;
+      if (next.length) p.interludeIds = next;
+      else delete p.interludeIds;
+      dirtyOwners.push(p);
+    }
+    if (dirtyOwners.length) repo.putPrograms(dirtyOwners).catch(() => { /* ignore */ });
+
+    // 清理流程配置中对该节目（及其隐藏过场曲目）的引用
     let configChanged = false;
     for (let i = 0; i < ROLE_ORDER.length; i++) {
       const role = ROLE_ORDER[i];
       const key = ROLE_CONFIG_KEY[role];
       const track = this.config[key];
-      if (track.programIds.indexOf(id) === -1 && track.programId !== id) continue;
-      const ids = track.programIds.filter((x) => x !== id);
+      const ids = track.programIds.filter((x) => !delSet.has(x));
+      if (ids.length === track.programIds.length && (!track.programId || !delSet.has(track.programId))) continue;
       this.config = {
         ...this.config,
         [key]: { ...track, programIds: ids, programId: ids.length ? ids[0] : null },
       } as FlowConfig;
-      if (this.rolePick && this.rolePick.role === role && this.rolePick.program.id === id) this.rolePick = null;
+      if (this.rolePick && this.rolePick.role === role && delSet.has(this.rolePick.program.id)) this.rolePick = null;
       configChanged = true;
     }
-    if (this.config.openingBgImageId === id) {
+    if (this.config.openingBgImageId && delSet.has(this.config.openingBgImageId)) {
       this.config = { ...this.config, openingBgImageId: null };
       configChanged = true;
     }
-    if (this.config.endingBgImageId === id) {
+    if (this.config.warmupBgImageId && delSet.has(this.config.warmupBgImageId)) {
+      this.config = { ...this.config, warmupBgImageId: null };
+      configChanged = true;
+    }
+    if (this.config.endingBgImageId && delSet.has(this.config.endingBgImageId)) {
       this.config = { ...this.config, endingBgImageId: null };
       configChanged = true;
     }
-    if (this.config.openingHtmlId === id) {
+    if (this.config.openingHtmlId && delSet.has(this.config.openingHtmlId)) {
       this.config = { ...this.config, openingHtmlId: null };
       configChanged = true;
     }
+    if (this.config.warmupHtmlId && delSet.has(this.config.warmupHtmlId)) {
+      this.config = { ...this.config, warmupHtmlId: null };
+      configChanged = true;
+    }
+    if (this.config.endingHtmlId && delSet.has(this.config.endingHtmlId)) {
+      this.config = { ...this.config, endingHtmlId: null };
+      configChanged = true;
+    }
+    if (this.interludeOwnerId && delSet.has(this.interludeOwnerId)) this.interludeOwnerId = null;
     if (configChanged) this.saveConfigSoon();
     this.syncOverlayAssets();
 
     if (!this.programs.length) {
       this.goOnboarding();
     } else if (wasCurrent && this.stage === 'PLAYING') {
-      this.enterInterlude();
+      this.enterInterlude(null);
     } else {
+      if (this.stage === 'OPENING' || this.stage === 'WARMUP') this.syncInitialStage();
       this.renderAll();
       this.syncRoleForStage();
       this.persistStateNow({ currentTime: 0 });
     }
     this.panels.refreshIfOpen();
-    if (configChanged) {
-      this.toast('已同时清空引用该节目的角色音乐 / 背景配置', 'info', 3200);
+    if (configChanged || programsChanged) {
+      this.toast('已同时清空引用该节目的角色音乐 / 专属过场 / 屏幕配置', 'info', 3200);
     }
   }
 
@@ -1267,7 +1683,8 @@ class StageApp implements AppApi {
     this.currentProgramId = null;
     this.endingClosed = false;
     this.audioOnly = false;
-    this.openingMusicActive = false;
+    this.interludeOwnerId = null;
+    this.resetWarmupPlayback();
     this.rolePick = null;
     this.lastRolePickId = {};
     this.state = createDefaultState();
@@ -1285,7 +1702,8 @@ class StageApp implements AppApi {
     this.stage = 'OPENING';
     this.endingClosed = false;
     this.audioOnly = false;
-    this.openingMusicActive = false;
+    this.interludeOwnerId = null;
+    this.resetWarmupPlayback();
     this.rolePick = null;
     this.panels.dismiss();
     this.player.release();
@@ -1430,10 +1848,12 @@ class StageApp implements AppApi {
 
       // 角色音乐自动识别：按角色文件夹 / 文件名前缀归类；只填充当前为空的角色，不覆盖用户已有配置。
       // 同一角色识别到多首（如 过场音乐/ 文件夹内多首）时全部记为候选，每次进入该阶段随机选一首。
+      // 节目文件夹展开的主文件与其专属过场隐藏曲目不参与全局角色识别。
       const detected = new Map<RoleName, Program[]>();
       for (let i = 0; i < result.programs.length; i++) {
         const p = result.programs[i];
         if (!isMediaProgram(p)) continue;
+        if (p.scopedRole || p.fromFolder) continue;
         const role = detectRoleFromPath(p.relativePath);
         if (!role) continue;
         const list = detected.get(role);
@@ -1460,18 +1880,44 @@ class StageApp implements AppApi {
         const keepPrimary = cur.programId && ids.indexOf(cur.programId) !== -1 ? cur.programId : ids[0];
         this.config = { ...this.config, [key]: { ...cur, programId: keepPrimary, programIds: ids } } as FlowConfig;
         if (this.rolePick && this.rolePick.role === role) this.rolePick = null;
+        const multiMode = role === 'warmup' && this.config.warmupSequential ? '按顺序' : '每次随机';
         const label = ids.length > 1
-          ? `${ROLE_LABEL[role]}《${list[0].name}》等 ${ids.length} 首（每次随机）`
+          ? `${ROLE_LABEL[role]}《${list[0].name}》等 ${ids.length} 首（${multiMode}）`
           : `${ROLE_LABEL[role]}《${list[0].name}》`;
         autoRoles.push(label);
       }
-      if (autoRoles.length) this.saveConfigSoon();
+
+      // 自定义屏幕 HTML 自动识别：暖场屏.html / 开场屏.html / 结束屏.html 等
+      const autoScreens: string[] = [];
+      for (let i = 0; i < result.programs.length; i++) {
+        const p = result.programs[i];
+        if (p.type !== 'html') continue;
+        const fileName = (p.relativePath || '').split('/').pop() || p.name;
+        const fileBase = parseFileNameSyntax(fileName.replace(/\.[^.]+$/, '')).displayBase || p.name;
+        const kind = detectHtmlScreenKind(fileBase);
+        if (!kind) continue;
+        if (kind === 'warmup' && !this.config.warmupHtmlId) {
+          this.config = { ...this.config, warmupHtmlId: p.id };
+          autoScreens.push(`暖场屏《${p.name}》`);
+        } else if (kind === 'opening' && !this.config.openingHtmlId) {
+          this.config = { ...this.config, openingHtmlId: p.id };
+          autoScreens.push(`开场屏《${p.name}》`);
+        } else if (kind === 'ending' && !this.config.endingHtmlId) {
+          this.config = { ...this.config, endingHtmlId: p.id };
+          autoScreens.push(`结束屏《${p.name}》`);
+        }
+      }
+      if (autoRoles.length || autoScreens.length) this.saveConfigSoon();
 
       if (!hadPrograms) {
-        this.stage = 'OPENING';
+        this.interludeOwnerId = null;
+        this.rolePick = null;
+        this.resetWarmupPlayback();
+        this.stage = this.initialStage();
         this.currentProgramId = null;
         this.endingClosed = false;
         this.audioOnly = false;
+        if (this.stage === 'WARMUP') this.startWarmupCountdown();
         this.panels.dismiss();
         this.persistStateNow({ currentTime: 0 });
         this.renderAll();
@@ -1479,6 +1925,7 @@ class StageApp implements AppApi {
         this.syncOverlayAssets();
         this.syncRoleForStage();
       } else {
+        if (this.stage === 'OPENING' || this.stage === 'WARMUP') this.syncInitialStage();
         this.renderAll();
         this.panels.refreshIfOpen();
         if (this.stage !== 'PLAYING') this.syncRoleForStage();
@@ -1489,6 +1936,9 @@ class StageApp implements AppApi {
       }
       if (autoRoles.length) {
         this.toast('已自动识别角色音乐：' + autoRoles.join('、') + '。可在「流程设置」中修改。', 'success', 5200);
+      }
+      if (autoScreens.length) {
+        this.toast('已自动配置自定义屏幕：' + autoScreens.join('、') + '。可在「流程设置」中更换。', 'success', 5200);
       }
       const importedBytes = result.programs.reduce((sum, p) => sum + p.size, 0);
       this.toast(`导入完成：${result.programs.length} 个节目，共 ${formatBytes(importedBytes)}。`, 'success', 3600);
@@ -1535,16 +1985,18 @@ class StageApp implements AppApi {
     const cfg = this.config;
     const wantedImages = new Set<string>();
     const wantedHtml = new Set<string>();
-    if (cfg.openingHtmlId) {
-      const p = this.getProgram(cfg.openingHtmlId);
+    const htmlIds = [cfg.warmupHtmlId, cfg.openingHtmlId, cfg.endingHtmlId];
+    for (let i = 0; i < htmlIds.length; i++) {
+      const id = htmlIds[i];
+      if (!id) continue;
+      const p = this.getProgram(id);
       if (p && p.type === 'html') wantedHtml.add(p.id);
     }
-    if (cfg.openingBgImageId) {
-      const p = this.getProgram(cfg.openingBgImageId);
-      if (p && p.type === 'image') wantedImages.add(p.id);
-    }
-    if (cfg.endingBgImageId) {
-      const p = this.getProgram(cfg.endingBgImageId);
+    const imageIds = [cfg.warmupBgImageId, cfg.openingBgImageId, cfg.endingBgImageId];
+    for (let i = 0; i < imageIds.length; i++) {
+      const id = imageIds[i];
+      if (!id) continue;
+      const p = this.getProgram(id);
       if (p && p.type === 'image') wantedImages.add(p.id);
     }
     // 回收不再需要的 objectURL，避免切换背景多次后内存累积
@@ -1575,8 +2027,10 @@ class StageApp implements AppApi {
       (blob) => {
         loading.delete(id);
         if (epoch !== this.assetEpoch || !this.getProgram(id)) return;
-        const stillNeeded = (kind === 'html' && this.config.openingHtmlId === id)
-          || (kind === 'image' && (this.config.openingBgImageId === id || this.config.endingBgImageId === id));
+        const c = this.config;
+        const stillNeeded = kind === 'html'
+          ? (c.warmupHtmlId === id || c.openingHtmlId === id || c.endingHtmlId === id)
+          : (c.warmupBgImageId === id || c.openingBgImageId === id || c.endingBgImageId === id);
         if (!stillNeeded) return;
         const url = URL.createObjectURL(blob);
         urls.set(id, url);
@@ -1585,17 +2039,20 @@ class StageApp implements AppApi {
       (err) => {
         loading.delete(id);
         if (epoch !== this.assetEpoch) return;
-        this.toast(`${kind === 'image' ? '背景图片' : '开场 HTML'}「${program.name}」加载失败：${errMessage(err)}`, 'warn', 5600);
+        this.toast(`${kind === 'image' ? '背景图片' : '自定义屏幕 HTML'}「${program.name}」加载失败：${errMessage(err)}`, 'warn', 5600);
+        let changed = false;
         if (kind === 'html') {
-          if (this.config.openingHtmlId === id) {
-            this.config = { ...this.config, openingHtmlId: null };
-            this.saveConfigSoon();
-          }
+          if (this.config.warmupHtmlId === id) { this.config = { ...this.config, warmupHtmlId: null }; changed = true; }
+          if (this.config.openingHtmlId === id) { this.config = { ...this.config, openingHtmlId: null }; changed = true; }
+          if (this.config.endingHtmlId === id) { this.config = { ...this.config, endingHtmlId: null }; changed = true; }
         } else {
-          let changed = false;
+          if (this.config.warmupBgImageId === id) { this.config = { ...this.config, warmupBgImageId: null }; changed = true; }
           if (this.config.openingBgImageId === id) { this.config = { ...this.config, openingBgImageId: null }; changed = true; }
           if (this.config.endingBgImageId === id) { this.config = { ...this.config, endingBgImageId: null }; changed = true; }
-          if (changed) this.saveConfigSoon();
+        }
+        if (changed) {
+          this.saveConfigSoon();
+          this.syncInitialStage();
         }
         this.stageView.render();
       }
@@ -1654,7 +2111,7 @@ class StageApp implements AppApi {
 
   private readonly onUserGesture = (): void => {
     if (!this.initialized) return;
-    if (this.rolePlayer.isBlocked()) {
+    if (this.rolePlayer.isBlocked() && !(this.stage === 'WARMUP' && this.warmupPausedByCountdown)) {
       void this.rolePlayer.retryBlocked();
     }
     if (this.player.getSnapshot().blocked) {
@@ -1709,7 +2166,10 @@ class StageApp implements AppApi {
 
     if (ev.key === ' ' || ev.code === 'Space' || ev.key === 'Spacebar') {
       if (onButtonOrLink) return; // 键盘用户聚焦按钮时保留原生空格激活
-      if (this.stage === 'OPENING') {
+      if (this.stage === 'WARMUP') {
+        ev.preventDefault();
+        this.enterOpeningScreen();
+      } else if (this.stage === 'OPENING') {
         ev.preventDefault();
         this.startShow();
       } else if (this.stage === 'PLAYING') {
@@ -1721,7 +2181,10 @@ class StageApp implements AppApi {
 
     if (ev.key === 'Enter') {
       if (onButtonOrLink) return;
-      if (this.stage === 'OPENING') {
+      if (this.stage === 'WARMUP') {
+        ev.preventDefault();
+        this.enterOpeningScreen();
+      } else if (this.stage === 'OPENING') {
         ev.preventDefault();
         this.startShow();
       }
@@ -1767,6 +2230,7 @@ class StageApp implements AppApi {
       currentTime,
       endingClosed: this.stage === 'ENDING' ? this.endingClosed : false,
       audioOnly: this.audioOnly,
+      interludeOwnerId: this.stage === 'INTERLUDE' ? this.interludeOwnerId : null,
     };
     this.lastStateSaveAt = Date.now();
     repo.saveMeta('appState', this.state).catch(() => { /* 忽略持久化失败 */ });
@@ -1797,10 +2261,14 @@ class StageApp implements AppApi {
   private rebuildCaches(): void {
     this.programMap.clear();
     this.supportMap.clear();
+    this.interludeMarkerIds.clear();
     for (let i = 0; i < this.programs.length; i++) {
       const p = this.programs[i];
       this.programMap.set(p.id, p);
       this.supportMap.set(p.id, detectSupport(p));
+      if (Array.isArray(p.interludeIds)) {
+        for (let j = 0; j < p.interludeIds.length; j++) this.interludeMarkerIds.add(p.interludeIds[j]);
+      }
     }
     this.orderedCache = null;
   }
@@ -1836,7 +2304,7 @@ class StageApp implements AppApi {
 
   /** 兼容未使用的导入辅助引用（保持 tree-shaking 明确） */
   static describeStage(stage: Stage): string {
-    const labels: Record<Stage, string> = { OPENING: '开场屏', PLAYING: '演出中', INTERLUDE: '过场', ENDING: '结束屏' };
+    const labels: Record<Stage, string> = { WARMUP: '暖场屏', OPENING: '开场屏', PLAYING: '演出中', INTERLUDE: '过场', ENDING: '结束屏' };
     return labels[stage];
   }
 }

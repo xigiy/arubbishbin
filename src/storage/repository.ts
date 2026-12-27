@@ -230,10 +230,67 @@ export function sanitizeFlowConfig(config: FlowConfig, programs: Program[]): boo
       changed = true;
     }
   }
+  if (config.warmupBgImageId) {
+    const p = byId.get(config.warmupBgImageId);
+    if (!p || p.type !== 'image') {
+      config.warmupBgImageId = null;
+      changed = true;
+    }
+  }
+  if (config.warmupHtmlId) {
+    const p = byId.get(config.warmupHtmlId);
+    if (!p || p.type !== 'html') {
+      config.warmupHtmlId = null;
+      changed = true;
+    }
+  }
   if (config.endingBgImageId) {
     const p = byId.get(config.endingBgImageId);
     if (!p || p.type !== 'image') {
       config.endingBgImageId = null;
+      changed = true;
+    }
+  }
+  if (config.endingHtmlId) {
+    const p = byId.get(config.endingHtmlId);
+    if (!p || p.type !== 'html') {
+      config.endingHtmlId = null;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
+ * 清理节目上失效的专属过场引用（被删除或非音视频），并识别被引用但缺少 scopedRole 的隐藏曲目。
+ * 返回是否发生修改。
+ */
+export function sanitizeProgramInterludes(programs: Program[]): boolean {
+  const byId = new Map<string, Program>();
+  for (let i = 0; i < programs.length; i++) byId.set(programs[i].id, programs[i]);
+  let changed = false;
+  const referenced = new Set<string>();
+  for (let i = 0; i < programs.length; i++) {
+    const p = programs[i];
+    if (!Array.isArray(p.interludeIds)) continue;
+    const next: string[] = [];
+    for (let j = 0; j < p.interludeIds.length; j++) {
+      const id = p.interludeIds[j];
+      if (typeof id !== 'string' || !id || id === p.id || next.indexOf(id) !== -1) {
+        changed = true;
+        continue;
+      }
+      const m = byId.get(id);
+      if (!m || !isMediaProgram(m)) {
+        changed = true;
+        continue;
+      }
+      next.push(id);
+      referenced.add(id);
+    }
+    if (next.length !== p.interludeIds.length) {
+      if (next.length) p.interludeIds = next;
+      else delete p.interludeIds;
       changed = true;
     }
   }

@@ -24,7 +24,9 @@ export class ProgramList {
     this.countEl.textContent = ordered.length ? `${ordered.length} 个节目 · ${formatBytes(totalSize)}` : '0 个节目';
     clearNode(this.container);
 
-    this.container.appendChild(this.buildStageMarker('opening'));
+    const warmupMarker = this.buildStageMarker('warmup');
+    if (warmupMarker) this.container.appendChild(warmupMarker);
+    this.container.appendChild(this.buildStageMarker('opening') as HTMLElement);
 
     if (!ordered.length) {
       this.container.appendChild(
@@ -74,27 +76,37 @@ export class ProgramList {
       this.summaryEl.textContent = `普通节目 0 个 · 角色音乐 ${roleCount} 首（${formatBytes(allSize - totalSize)}）· 缓存合计 ${formatBytes(allSize)}`;
     }
 
-    this.container.appendChild(this.buildStageMarker('ending'));
+    this.container.appendChild(this.buildStageMarker('ending') as HTMLElement);
   }
 
-  /** 节目单起止标记：开场屏（含暖场 / 开场音乐摘要）与结束屏（含结束音乐摘要） */
-  private buildStageMarker(kind: 'opening' | 'ending'): HTMLElement {
+  /** 节目单起止标记：暖场屏（仅启用时显示）/ 开场屏（含开场音乐摘要）与结束屏（含结束音乐摘要） */
+  private buildStageMarker(kind: 'warmup' | 'opening' | 'ending'): HTMLElement | null {
     const stage = this.app.getStage();
-    const active = stage === (kind === 'opening' ? 'OPENING' : 'ENDING');
+    const cfg = this.app.getConfig();
+    const active = stage === (kind === 'warmup' ? 'WARMUP' : kind === 'opening' ? 'OPENING' : 'ENDING');
     const parts: string[] = [];
     let label = '开场屏';
     let tag = '开场';
-    if (kind === 'opening') {
+    if (kind === 'warmup') {
       const warm = this.app.getRolePool('warmup');
-      const opening = this.app.getRolePool('opening');
+      const hasHtml = !!cfg.warmupHtmlId;
+      if (!warm.length && !hasHtml) return null;
+      label = '暖场屏';
+      tag = '暖场';
       if (warm.length) parts.push('暖场：' + this.poolSummary(warm));
+      if (hasHtml) parts.push('自定义 HTML');
+      if (cfg.warmupCountdownSec > 0) parts.push(`倒计时 ${cfg.warmupCountdownSec} 秒`);
+    } else if (kind === 'opening') {
+      const opening = this.app.getRolePool('opening');
       if (opening.length) parts.push('开场：' + this.poolSummary(opening));
-      if (!parts.length) parts.push('未配置角色音乐');
+      else parts.push('未配置开场音乐');
+      if (cfg.openingHtmlId) parts.push('自定义 HTML');
     } else {
       label = '结束屏';
       tag = '结束';
       const ending = this.app.getRolePool('ending');
       parts.push(ending.length ? '结束：' + this.poolSummary(ending) : '未配置结束音乐');
+      if (cfg.endingHtmlId) parts.push('自定义 HTML');
     }
     return E('div', {
       class: 'stage-marker stage-marker-' + kind + (active ? ' is-active' : ''),
@@ -146,6 +158,14 @@ export class ProgramList {
       metaLine.appendChild(E('span', { class: 'program-size', text: formatBytes(p.size) }));
     } else if (p.type === 'html') {
       metaLine.appendChild(E('span', { class: 'mini-tag', text: 'iframe 沙箱' }));
+    }
+    const interludes = isMedia ? this.app.getProgramInterludes(p.id) : [];
+    if (interludes.length) {
+      metaLine.appendChild(E('span', {
+        class: 'mini-tag mini-tag-interlude',
+        title: '节目专属过场音乐（仅该节目过场时优先播放）：' + interludes.map((x) => x.name).join(' / '),
+        text: `专属过场 ${interludes.length} 首`,
+      }));
     }
 
     const pathText = p.type === 'web' ? (p.url || p.relativePath) : p.relativePath;

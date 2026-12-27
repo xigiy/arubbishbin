@@ -1,10 +1,17 @@
 // 文件夹导入：类型识别、.url 解析、保留相对路径、分片写入与进度/取消支持。
 // 不一次性读入整个文件：每次只对 5MB 的 slice 调用 arrayBuffer() 并立刻写入 IndexedDB。
+//
+// 文件夹语法（节选）：
+//   - `1-节目一/` 这类数字前缀文件夹作为一个节目（文件夹内主文件为节目内容，名称为去掉前缀的文件夹名）；
+//   - 节目文件夹内的 `interlude/` `过场/` `warmup/` `暖场/` 等标记子文件夹（或其内带同名前缀的文件）
+//     作为该节目的专属过场音乐，不进入节目单。
 
 import {
   CHUNK_SIZE,
   blobMimeFor,
   detectRoleFromPath,
+  isScopedInterludeBaseName,
+  isScopedInterludeFolderName,
   typeFromExt,
 } from '../constants';
 import { parseFileNameSyntax } from '../naming';
@@ -20,6 +27,14 @@ export interface ScanFileItem {
   ext: string;
   type: Exclude<ProgramType, 'web'>;
   group: string;
+  /** 所属节目文件夹（`1-节目一/`）的完整相对路径；主节目使用 */
+  folderKey?: string;
+  /** 节目专属过场音乐标记：导入为隐藏曲目 */
+  scopedRole?: 'interlude';
+  /** 标记曲目所属的节目文件夹 */
+  ownerFolderKey?: string;
+  /** 由节目文件夹展开得到 */
+  fromFolder?: boolean;
 }
 
 export interface ScanWebItem {
@@ -31,6 +46,8 @@ export interface ScanWebItem {
   group: string;
   url: string;
   openMode: WebOpenMode;
+  folderKey?: string;
+  fromFolder?: boolean;
 }
 
 export type ScanItem = ScanFileItem | ScanWebItem;
@@ -112,16 +129,28 @@ function parseUrlShortcut(text: string): string | null {
   return null;
 }
 
+interface RawFile {
+  file: File;
+  relativePath: string;
+  dirSegs: string[];
+  fileName: string;
+  baseNoExt: string;
+  ext: string;
+  type: ProgramType;
+}
+
 interface ScanEntry {
   item: ScanItem;
   /** 所在文件夹（含所选根目录，不含文件名），用于同目录内排序 */
   dirKey: string;
-  /** 原始文件名（含扩展名），用于同目录同序号时稳定排序 */
+  /** 原始文件名（含扩展名）/ 文件夹标记，用于同目录同序号时稳定排序 */
   baseName: string;
   sortNumber: number | null;
   isMidBreak: boolean;
   /** 角色音乐文件（音频/视频且命中角色规则），计算「中场」位置时不计入普通节目数量 */
   isRole: boolean;
+  /** 节目文件夹主条目：展开时在它之前插入该文件夹的专属过场标记曲目 */
+  folderKey?: string;
 }
 
 function naturalCompare(a: string, b: string): number {
@@ -173,40 +202,103 @@ function orderEntries(entries: ScanEntry[]): ScanEntry[] {
   return nonMid.slice(0, idx).concat(mids, nonMid.slice(idx));
 }
 
+async function readRawFile(file: File): Promise<RawFile | null> {
+  const rawPath = (file as any).webkitRelativePath;
+  const relativePath = typeof rawPath === 'string' && rawPath ? rawPath : file.name;
+  const ext = getExt(file.name);
+  const type = typeFromExt(ext);
+  if (!type) return null;
+  const segs = splitPath(relativePath);
+  const fileName = segs.length ? segs[segs.length - 1] : file.name;
+  const baseNoExt = stripExt(fileName) || fileName;
+  return { file, relativePath, dirSegs: segs.slice(0, -1), fileName, baseNoExt, ext, type };
+}
+
+function compareRawMains(a: RawFile, b: RawFile): number {
+  const sa = parseFileNameSyntax(a.baseNoExt).sortNumber;
+  const sb = parseFileNameSyntax(b.baseNoExt).sortNumber;
+  if (sa !== null && sb !== null && sa !== sb) return sa - sb;
+  if (sa !== null && sb === null) return -1;
+  if (sa === null && sb !== null) return 1;
+  return naturalCompare(a.fileName, b.fileName) || naturalCompare(a.relativePath, b.relativePath);
+}
+
+interface FolderMeta {
+  leaf: string;
+  display: string;
+  sortNumber: number;
+  isMidBreak: boolean;
+  /** 父目录（含根目录），作为排序键 */
+  dirKey: string;
+  group: string;
+}
+
 /**
  * 第一遍扫描：只读取文件名、大小与 .url 文本，不读取媒体内容，速度快且不占内存。
  */
 export async function scanFolderFiles(files: File[]): Promise<ScanResult> {
-  const entries: ScanEntry[] = [];
   let ignored = 0;
   let totalBytes = 0;
+  const normalRaw: RawFile[] = [];
+  const folderMeta = new Map<string, FolderMeta>();
+  const folderMains = new Map<string, RawFile[]>();
+  const folderMarkers = new Map<string, RawFile[]>();
 
   for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    const rawPath = (file as any).webkitRelativePath;
-    const relativePath = typeof rawPath === 'string' && rawPath ? rawPath : file.name;
-    const ext = getExt(file.name);
-    const type = typeFromExt(ext);
-    if (!type) {
+    const raw = await readRawFile(files[i]);
+    if (!raw) {
       ignored++;
       continue;
     }
-    const segs = splitPath(relativePath);
-    const baseFileName = segs.length ? segs[segs.length - 1] : file.name;
-    const dirKey = segs.slice(0, -1).join('/');
-    const group = computeGroup(relativePath);
+    // 寻找最近的数字前缀文件夹（`1-节目一/`）作为节目文件夹
+    let folderIdx = -1;
+    for (let d = 1; d < raw.dirSegs.length; d++) {
+      if (parseFileNameSyntax(raw.dirSegs[d]).sortNumber !== null) {
+        folderIdx = d;
+        break;
+      }
+    }
+    if (folderIdx === -1) {
+      normalRaw.push(raw);
+      continue;
+    }
+    const folderPath = raw.dirSegs.slice(0, folderIdx + 1).join('/');
+    if (!folderMeta.has(folderPath)) {
+      const leaf = raw.dirSegs[folderIdx];
+      const syn = parseFileNameSyntax(leaf);
+      folderMeta.set(folderPath, {
+        leaf,
+        display: syn.displayBase || leaf,
+        sortNumber: syn.sortNumber !== null ? syn.sortNumber : 0,
+        isMidBreak: syn.isMidBreak,
+        dirKey: raw.dirSegs.slice(0, folderIdx).join('/'),
+        group: computeGroup(folderPath),
+      });
+    }
+    const subSegs = raw.dirSegs.slice(folderIdx + 1);
+    const isMarker = (raw.type === 'audio' || raw.type === 'video')
+      && (subSegs.some((seg) => isScopedInterludeFolderName(seg))
+        || (subSegs.length === 0 && isScopedInterludeBaseName(raw.baseNoExt)));
+    const target = isMarker ? folderMarkers : folderMains;
+    const arr = target.get(folderPath);
+    if (arr) arr.push(raw);
+    else target.set(folderPath, [raw]);
+  }
 
-    // 文件夹语法：去掉 `1-` 之类的数字前缀得到展示名，同时记录排序序号与是否「中场休息」
-    const baseNoExt = stripExt(baseFileName) || baseFileName;
-    const syntax = parseFileNameSyntax(baseNoExt);
-    const displayName = syntax.displayBase || baseNoExt;
-    const isMidBreak = syntax.isMidBreak;
+  const entries: ScanEntry[] = [];
+  const markerItemsByFolder = new Map<string, ScanItem[]>();
 
-    if (type === 'web') {
-      // .url 快捷方式：尝试按「跳转新窗口」添加，避免大量网站禁止 iframe 嵌入
+  // ------------------------------------------------------------ 普通文件（不在节目文件夹内）
+  for (let i = 0; i < normalRaw.length; i++) {
+    const raw = normalRaw[i];
+    const group = computeGroup(raw.relativePath);
+    const dirKey = raw.dirSegs.join('/');
+    const syn = parseFileNameSyntax(raw.baseNoExt);
+    const displayName = syn.displayBase || raw.baseNoExt || raw.fileName;
+    if (raw.type === 'web') {
       let url: string | null = null;
       try {
-        const text = await readTextSlice(file, 64 * 1024);
+        const text = await readTextSlice(raw.file, 64 * 1024);
         url = parseUrlShortcut(text);
       } catch (err) {
         url = null;
@@ -223,45 +315,154 @@ export async function scanFolderFiles(files: File[]): Promise<ScanResult> {
         item: {
           kind: 'web',
           name,
-          relativePath,
-          ext,
+          relativePath: raw.relativePath,
+          ext: raw.ext,
           type: 'web',
           group,
           url,
           openMode: 'window',
         },
         dirKey,
-        baseName: baseFileName,
-        sortNumber: syntax.sortNumber,
+        baseName: raw.fileName,
+        sortNumber: syn.sortNumber,
         isMidBreak: false,
         isRole: false,
       });
       continue;
     }
-
-    const name = displayName || baseFileName;
-    totalBytes += file.size;
-    const isRole = (type === 'audio' || type === 'video') && !!detectRoleFromPath(relativePath);
+    totalBytes += raw.file.size;
+    const isRole = (raw.type === 'audio' || raw.type === 'video') && !!detectRoleFromPath(raw.relativePath);
     entries.push({
       item: {
         kind: 'file',
-        name,
-        file,
-        relativePath,
-        ext,
-        type: type as Exclude<ProgramType, 'web'>,
+        name: displayName,
+        file: raw.file,
+        relativePath: raw.relativePath,
+        ext: raw.ext,
+        type: raw.type as Exclude<ProgramType, 'web'>,
         group,
       },
       dirKey,
-      baseName: baseFileName,
-      sortNumber: syntax.sortNumber,
-      isMidBreak: isMidBreak && !isRole,
+      baseName: raw.fileName,
+      sortNumber: syn.sortNumber,
+      isMidBreak: syn.isMidBreak && !isRole,
       isRole,
     });
   }
 
+  // ------------------------------------------------------------ 节目文件夹（`1-节目一/`）
+  for (const [folderPath, meta] of folderMeta) {
+    const mains = (folderMains.get(folderPath) || []).slice().sort(compareRawMains);
+    const markers = (folderMarkers.get(folderPath) || []).slice().sort(compareRawMains);
+    if (!mains.length && !markers.length) continue;
+    // 只有过场标记音乐、没有主文件时：用第一首标记音乐作为节目主内容，保证节目可见可播
+    let entryMains = mains;
+    if (!entryMains.length && markers.length) {
+      entryMains = [markers.shift() as RawFile];
+    }
+    // 剩余标记音乐 → 专属过场隐藏曲目
+    const markerItems: ScanItem[] = [];
+    for (let i = 0; i < markers.length; i++) {
+      const m = markers[i];
+      const msyn = parseFileNameSyntax(m.baseNoExt);
+      const mname = msyn.displayBase || m.baseNoExt || m.fileName;
+      totalBytes += m.file.size;
+      markerItems.push({
+        kind: 'file',
+        name: mname,
+        file: m.file,
+        relativePath: m.relativePath,
+        ext: m.ext,
+        type: m.type as Exclude<ProgramType, 'web'>,
+        group: computeGroup(m.relativePath),
+        scopedRole: 'interlude',
+        ownerFolderKey: folderPath,
+        fromFolder: true,
+      });
+    }
+    markerItemsByFolder.set(folderPath, markerItems);
+
+    let idx = 0;
+    for (let i = 0; i < entryMains.length; i++) {
+      const raw = entryMains[i];
+      const fileSyn = parseFileNameSyntax(raw.baseNoExt);
+      const fileDisp = fileSyn.displayBase || raw.baseNoExt || raw.fileName;
+      const name = entryMains.length === 1 ? meta.display : `${meta.display} · ${fileDisp}`;
+      const folderTag = folderPath;
+      const single = entryMains.length === 1;
+      if (raw.type === 'web') {
+        let url: string | null = null;
+        try {
+          const text = await readTextSlice(raw.file, 64 * 1024);
+          url = parseUrlShortcut(text);
+        } catch (err) {
+          url = null;
+        }
+        if (!url) {
+          ignored++;
+          idx++;
+          continue;
+        }
+        entries.push({
+          item: {
+            kind: 'web',
+            name,
+            relativePath: raw.relativePath,
+            ext: raw.ext,
+            type: 'web',
+            group: meta.group,
+            url,
+            openMode: 'window',
+            folderKey: folderTag,
+            fromFolder: true,
+          },
+          dirKey: meta.dirKey,
+          baseName: meta.leaf + '_' + idx,
+          sortNumber: meta.sortNumber + idx * 0.001,
+          isMidBreak: meta.isMidBreak && single,
+          isRole: false,
+          folderKey: folderTag,
+        });
+      } else {
+        totalBytes += raw.file.size;
+        entries.push({
+          item: {
+            kind: 'file',
+            name,
+            file: raw.file,
+            relativePath: raw.relativePath,
+            ext: raw.ext,
+            type: raw.type as Exclude<ProgramType, 'web'>,
+            group: meta.group,
+            folderKey: folderTag,
+            fromFolder: true,
+          },
+          dirKey: meta.dirKey,
+          baseName: meta.leaf + '_' + idx,
+          sortNumber: meta.sortNumber + idx * 0.001,
+          isMidBreak: meta.isMidBreak && single,
+          isRole: false,
+          folderKey: folderTag,
+        });
+      }
+      idx++;
+    }
+  }
+
   const ordered = orderEntries(entries);
-  const items: ScanItem[] = ordered.map((e) => e.item);
+  const items: ScanItem[] = [];
+  const inserted = new Set<string>();
+  for (let i = 0; i < ordered.length; i++) {
+    const e = ordered[i];
+    if (e.folderKey && !inserted.has(e.folderKey)) {
+      inserted.add(e.folderKey);
+      const markers = markerItemsByFolder.get(e.folderKey);
+      if (markers && markers.length) {
+        for (let m = 0; m < markers.length; m++) items.push(markers[m]);
+      }
+    }
+    items.push(e.item);
+  }
   return { items, ignored, totalBytes };
 }
 
@@ -297,6 +498,8 @@ export async function importItems(items: ScanItem[], options: ImportOptions): Pr
   let order = options.startOrder;
   const programs: Program[] = [];
   const createdIds: string[] = [];
+  /** 节目文件夹 → 已导入的专属过场曲目 id（标记曲目排在其主节目前面） */
+  const folderInterludes = new Map<string, string[]>();
 
   const progress = (currentName: string) => {
     options.onProgress({ currentName, done, total, bytesDone, bytesTotal: totalBytes });
@@ -334,6 +537,13 @@ export async function importItems(items: ScanItem[], options: ImportOptions): Pr
         addedAt: Date.now(),
       };
       order++;
+      if (item.fromFolder) base.fromFolder = true;
+      if (item.kind === 'file' && item.scopedRole) base.scopedRole = item.scopedRole;
+      const mainFolder = item.kind === 'web' ? item.folderKey : (item.scopedRole ? undefined : item.folderKey);
+      if (mainFolder) {
+        const attached = folderInterludes.get(mainFolder);
+        if (attached && attached.length) base.interludeIds = attached.slice();
+      }
 
       if (item.kind === 'web') {
         base.url = item.url;
@@ -375,6 +585,11 @@ export async function importItems(items: ScanItem[], options: ImportOptions): Pr
       if (options.isCancelled()) throw new ImportCancelledError();
       await putProgram(base);
       programs.push(base);
+      if (item.scopedRole && item.ownerFolderKey) {
+        const list = folderInterludes.get(item.ownerFolderKey);
+        if (list) list.push(id);
+        else folderInterludes.set(item.ownerFolderKey, [id]);
+      }
       done++;
       progress(item.name);
       await yieldToUi();

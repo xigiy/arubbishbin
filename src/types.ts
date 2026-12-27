@@ -1,7 +1,7 @@
 // 全局领域模型与类型定义
 
-/** 晚会阶段状态机：开场屏 → 节目播放 ⇄ 过场 → 结束屏 */
-export type Stage = 'OPENING' | 'PLAYING' | 'INTERLUDE' | 'ENDING';
+/** 晚会阶段状态机：暖场屏 → 开场屏 → 节目播放 ⇄ 过场 → 结束屏 */
+export type Stage = 'WARMUP' | 'OPENING' | 'PLAYING' | 'INTERLUDE' | 'ENDING';
 
 export type ProgramType = 'audio' | 'video' | 'html' | 'image' | 'web';
 
@@ -42,6 +42,12 @@ export interface Program {
   /** 仅 type === 'web' 使用 */
   url?: string;
   openMode?: WebOpenMode;
+  /** 该节目专属的过场音乐（隐藏媒体节目 id；来自节目文件夹内 interlude/warmup/暖场 等标记子文件夹或前缀文件） */
+  interludeIds?: string[];
+  /** 作为某节目专属过场音乐导入的隐藏节目标记（不在节目单、不参与全局角色识别） */
+  scopedRole?: 'interlude';
+  /** 由数字前缀文件夹（节目文件夹）展开得到的节目：不参与全局角色音乐前缀自动识别 */
+  fromFolder?: boolean;
 }
 
 export interface RoleTrackConfig {
@@ -57,6 +63,13 @@ export interface RoleTrackConfig {
 
 /** 流程、屏幕与角色音乐配置（保存在 IndexedDB 的 meta.flowConfig） */
 export interface FlowConfig {
+  /** 暖场屏（位于开场屏之前）：自定义 HTML 优先于默认标题 / 背景 */
+  warmupTitle: string;
+  warmupSubtitle: string;
+  warmupBgColor: string;
+  warmupBgImageId: string | null;
+  warmupHtmlId: string | null;
+
   openingTitle: string;
   openingSubtitle: string;
   openingBgColor: string;
@@ -68,6 +81,8 @@ export interface FlowConfig {
   endingSubtitle: string;
   endingBgColor: string;
   endingBgImageId: string | null;
+  /** 高级选项：以已导入的 HTML 文件作为结束屏内容（保留返回节目 / 关闭晚会按钮） */
+  endingHtmlId: string | null;
 
   /** 开场屏等待时优先播放暖场音乐；未配置暖场时由开场音乐顶上 */
   warmupMusic: RoleTrackConfig;
@@ -75,10 +90,17 @@ export interface FlowConfig {
   interludeMusic: RoleTrackConfig;
   endingMusic: RoleTrackConfig;
 
+  /** 暖场音乐是否按顺序播放（默认 true；关闭时多首随机） */
+  warmupSequential: boolean;
+  /** 暖场倒计时秒数（0 = 不启用；倒计时结束暂停暖场音乐） */
+  warmupCountdownSec: number;
+
   /** 过场音乐总开关 */
   interludeEnabled: boolean;
   /** 节目自然结束后是否自动播放下一个节目 */
   autoplayNext: boolean;
+  /** 网格背景动画（网格向左下方无限平移） */
+  gridAnim: boolean;
   /** 大视频是否优先使用 MediaSource 分片流式播放（不支持或失败时自动回退 Blob） */
   useMSE: boolean;
   /** 音频输出设备 ID；空字符串表示系统默认。浏览器不支持 setSinkId 时忽略 */
@@ -95,6 +117,8 @@ export interface PersistedState {
   endingClosed: boolean;
   /** 视频是否处于「仅播放音轨」模式 */
   audioOnly: boolean;
+  /** 当前过场音乐是否来自刚结束节目的专属过场配置（节目 id） */
+  interludeOwnerId?: string | null;
 }
 
 /** 单个表单式控制台内的分区（也是滚动定位的锚点） */

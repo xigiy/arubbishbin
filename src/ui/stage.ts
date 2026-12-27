@@ -17,6 +17,8 @@ export class StageView {
   private readonly interludeScreen = byId('interlude-screen');
   private readonly playerSurface = byId('player-surface');
   private readonly blackScreen = byId('black-screen');
+  private readonly appEl = byId('app');
+  private readonly warmupOverlay = byId('warmup-overlay');
   private readonly openingOverlay = byId('opening-overlay');
   private readonly endingOverlay = byId('ending-overlay');
   private readonly endShowBtn = byId<HTMLButtonElement>('btn-end-show');
@@ -25,9 +27,24 @@ export class StageView {
 
   // 过场 / 覆盖层
   private readonly interludeTitle = byId('interlude-title');
+  private readonly warmupBg = byId('warmup-bg');
+  private readonly warmupFrame = byId<HTMLIFrameElement>('warmup-html-frame');
+  private readonly warmupTitle = byId('warmup-title');
+  private readonly warmupSubtitle = byId('warmup-subtitle');
+  private readonly warmupKicker = byId('warmup-kicker');
+  private readonly warmupCountdown = byId('warmup-countdown');
+  private readonly warmupResume = byId<HTMLButtonElement>('btn-warmup-resume');
+  private readonly warmupStartHint = byId('warmup-start-hint');
+  private readonly warmupAudioTools = byId('warmup-audio-tools');
+  private readonly warmupMute = byId<HTMLButtonElement>('warmup-mute');
+  private readonly warmupVolume = byId<HTMLInputElement>('warmup-volume');
+  private readonly warmupVolumeLabel = byId('warmup-volume-label');
+  private readonly warmupAudioHint = byId('warmup-audio-hint');
+  private readonly btnEnterOpening = byId<HTMLButtonElement>('btn-enter-opening');
   private readonly openingBg = byId('opening-bg');
   private readonly endingBg = byId('ending-bg');
   private readonly openingFrame = byId<HTMLIFrameElement>('opening-html-frame');
+  private readonly endingFrame = byId<HTMLIFrameElement>('ending-html-frame');
   private readonly openingTitle = byId('opening-title');
   private readonly openingSubtitle = byId('opening-subtitle');
   private readonly openingAudioTools = byId('opening-audio-tools');
@@ -98,6 +115,8 @@ export class StageView {
   private readonly btnFullscreenSide = byId<HTMLButtonElement>('btn-fullscreen-side');
 
   private openingFrameUrl: string | null = null;
+  private warmupFrameUrl: string | null = null;
+  private endingFrameUrl: string | null = null;
   private lastTopbarKey = '';
   private topbarTimer: number | null = null;
   private controlsTimer: number | null = null;
@@ -112,6 +131,13 @@ export class StageView {
   // ---------------------------------------------------------------- 事件绑定
 
   private bindControls(): void {
+    this.btnEnterOpening.addEventListener('click', () => this.app.enterOpeningScreen());
+    this.warmupResume.addEventListener('click', () => this.app.resumeWarmupMusic());
+    this.warmupMute.addEventListener('click', () => this.app.toggleRoleMute());
+    this.warmupVolume.addEventListener('input', () => {
+      const v = Number(this.warmupVolume.value);
+      this.app.updateRole('warmup', { volume: v });
+    });
     this.btnStartShow.addEventListener('click', () => this.app.startShow());
     this.endShowBtn.addEventListener('click', () => { void this.app.requestEndShow(); });
     this.btnEndingReturn.addEventListener('click', () => this.app.returnFromEnding());
@@ -176,11 +202,15 @@ export class StageView {
     const current = this.app.getCurrentProgram();
     const endingClosed = this.app.isEndingClosed();
 
+    const warmupVisible = hasPrograms && stage === 'WARMUP';
     const openingVisible = hasPrograms && stage === 'OPENING';
     const endingVisible = hasPrograms && stage === 'ENDING' && !endingClosed;
     const blackVisible = hasPrograms && stage === 'ENDING' && endingClosed;
     const interludeVisible = hasPrograms && stage === 'INTERLUDE';
     const playerVisible = hasPrograms && stage === 'PLAYING';
+
+    // 网格背景动画（网格向左下方无限平移）：由根节点 class 统一开关
+    toggleClass(this.appEl, 'grid-anim-on', !!config.gridAnim);
 
     // 主区域各层
     this.setOnboardingVisible(!hasPrograms);
@@ -197,7 +227,8 @@ export class StageView {
     // 过场画面
     if (interludeVisible) setText(this.interludeTitle, config.openingTitle || ' ');
 
-    // 开场屏 / 结束屏覆盖层（用 opacity 过渡，不重建 DOM）
+    // 暖场屏 / 开场屏 / 结束屏覆盖层（用 opacity 过渡，不重建 DOM）
+    this.renderWarmupOverlay(config, warmupVisible);
     this.renderOpeningOverlay(config, openingVisible);
     this.renderEndingOverlay(config, endingVisible);
     this.interludeTitle.textContent = config.openingTitle || ' ';
@@ -220,16 +251,19 @@ export class StageView {
   }
 
   private renderStagePill(stage: string, hasPrograms: boolean, endingClosed: boolean): void {
-    this.stagePill.classList.remove('stage-opening', 'stage-playing', 'stage-interlude', 'stage-ending', 'stage-empty');
+    this.stagePill.classList.remove(
+      'stage-warmup', 'stage-opening', 'stage-playing', 'stage-interlude', 'stage-ending', 'stage-empty'
+    );
     if (!hasPrograms) {
       this.stagePill.textContent = '待导入';
       this.stagePill.classList.add('stage-empty');
-      this.stageNote.textContent = '导入后进入开场屏';
+      this.stageNote.textContent = '导入后进入暖场屏 / 开场屏';
       return;
     }
     this.stagePill.textContent = STAGE_LABEL[stage as keyof typeof STAGE_LABEL] || stage;
     this.stagePill.classList.add('stage-' + stage.toLowerCase());
-    if (stage === 'OPENING') this.stageNote.textContent = '开场屏 · 等待开始';
+    if (stage === 'WARMUP') this.stageNote.textContent = '暖场屏 · 候场等待，随后进入开场屏';
+    else if (stage === 'OPENING') this.stageNote.textContent = '开场屏 · 等待开始';
     else if (stage === 'INTERLUDE') this.stageNote.textContent = '过场 · 等待点播节目';
     else if (stage === 'PLAYING') this.stageNote.textContent = '演出中 · 点击节目可切换';
     else if (stage === 'ENDING') this.stageNote.textContent = endingClosed ? '晚会已关闭 · 黑屏' : '结束屏';
@@ -245,6 +279,67 @@ export class StageView {
     } else if (el.style.backgroundImage) {
       el.style.backgroundImage = 'none';
     }
+  }
+
+  private renderWarmupOverlay(config: ReturnType<AppApi['getConfig']>, visible: boolean): void {
+    toggleClass(this.warmupOverlay, 'is-hidden', !visible);
+    this.warmupOverlay.setAttribute('aria-hidden', visible ? 'false' : 'true');
+
+    const htmlId = config.warmupHtmlId;
+    const htmlUrl = htmlId ? this.app.getWarmupHtmlUrl() : null;
+    const isHtmlMode = visible && !!htmlId && !!htmlUrl;
+    toggleClass(this.warmupOverlay, 'is-html-mode', isHtmlMode);
+
+    const imageUrl = config.warmupBgImageId ? this.app.getImageUrlFor(config.warmupBgImageId) : null;
+    this.applyOverlayBg(this.warmupBg, config.warmupBgColor, imageUrl);
+    setText(this.warmupTitle, config.warmupTitle || ' ');
+    setText(this.warmupSubtitle, config.warmupSubtitle || ' ');
+    setText(this.warmupKicker, '暖 场');
+
+    if (isHtmlMode && htmlUrl) {
+      if (this.warmupFrameUrl !== htmlUrl) {
+        this.warmupFrameUrl = htmlUrl;
+        this.warmupFrame.src = htmlUrl;
+      }
+    } else if (this.warmupFrameUrl !== null) {
+      this.warmupFrameUrl = null;
+      this.warmupFrame.src = 'about:blank';
+    }
+
+    const ui = this.app.getWarmupUi();
+    toggleClass(this.warmupOverlay, 'no-audio', !ui.hasTrack);
+    this.setHidden(this.warmupAudioHint, !(visible && ui.hint));
+    this.warmupMute.textContent = ui.muted ? '取消静音' : '静音';
+    this.warmupMute.title = ui.muted ? '取消静音' : '静音';
+    const volText = String(Math.round(ui.volume));
+    if (this.warmupVolume.value !== volText) this.warmupVolume.value = volText;
+    setText(this.warmupVolumeLabel, ui.roleLabel + '音量');
+    this.warmupVolume.setAttribute('aria-label', ui.roleLabel + '音量');
+
+    const hasCountdown = ui.countdownTotal > 0;
+    this.setHidden(this.warmupCountdown, !(visible && hasCountdown));
+    if (hasCountdown) {
+      if (ui.countdownDone) {
+        setText(this.warmupCountdown, ui.hasTrack
+          ? (ui.musicPaused ? '倒计时结束 · 暖场音乐已暂停' : '倒计时结束')
+          : '倒计时结束');
+      } else {
+        setText(this.warmupCountdown, `倒计时 ${formatTime(ui.countdownRemaining)}`);
+      }
+    }
+    const showResume = visible && ui.hasTrack && !ui.musicPlaying && !ui.hint && (ui.countdownDone || ui.musicPaused || ui.playlistDone);
+    this.setHidden(this.warmupResume, !showResume);
+    if (showResume) {
+      setText(this.warmupResume, ui.musicPaused ? '继续播放暖场音乐' : '重新播放暖场音乐');
+    }
+    if (ui.countdownDone) {
+      setText(this.warmupStartHint, '倒计时结束：可继续播放暖场音乐，或进入开场屏');
+    } else if (ui.playlistDone) {
+      setText(this.warmupStartHint, '暖场音乐已按顺序播完，可进入开场屏');
+    } else {
+      setText(this.warmupStartHint, '按 Enter / 空格，或点击按钮进入开场屏');
+    }
+    this.warmupAudioTools.setAttribute('aria-hidden', ui.hasTrack ? 'false' : 'true');
   }
 
   private renderOpeningOverlay(config: ReturnType<AppApi['getConfig']>, visible: boolean): void {
@@ -275,7 +370,7 @@ export class StageView {
       this.openingFrame.src = 'about:blank';
     }
 
-    // 开场 / 暖场提示、按钮文案与音量小控件
+    // 开场音乐提示、按钮文案与音量小控件（暖场已在更早的暖场屏中完成）
     const audioUi = this.app.getOpeningAudioUi();
     toggleClass(this.openingOverlay, 'no-audio', !audioUi.hasTrack);
     this.setHidden(this.openingHint, !(visible && audioUi.hint));
@@ -285,19 +380,9 @@ export class StageView {
     if (this.openingVolume.value !== volText) this.openingVolume.value = volText;
     setText(this.openingVolumeLabel, audioUi.roleLabel + '音量');
     this.openingVolume.setAttribute('aria-label', audioUi.roleLabel + '音量');
-    if (audioUi.openingMusicActive) {
-      setText(this.btnStartShow, '进入节目');
-      setText(this.openingKicker, '开 场 音 乐');
-      setText(this.openingStartHint, '开场音乐播放中 · 再次点击或按 Enter / 空格进入过场');
-    } else if (audioUi.warmupActive) {
-      setText(this.btnStartShow, '开始晚会');
-      setText(this.openingKicker, '暖 场');
-      setText(this.openingStartHint, '按 Enter / 空格，或点击按钮开始晚会');
-    } else {
-      setText(this.btnStartShow, '开始晚会');
-      setText(this.openingKicker, '开 场');
-      setText(this.openingStartHint, '按 Enter / 空格，或点击按钮开始');
-    }
+    setText(this.btnStartShow, '开始晚会');
+    setText(this.openingKicker, '开 场');
+    setText(this.openingStartHint, '按 Enter / 空格，或点击按钮开始晚会');
     this.openingAudioTools.setAttribute('aria-hidden', audioUi.hasTrack ? 'false' : 'true');
   }
 
@@ -310,6 +395,20 @@ export class StageView {
     this.applyOverlayBg(this.endingBg, config.endingBgColor, imageUrl);
     setText(this.endingTitle, config.endingTitle || ' ');
     setText(this.endingSubtitle, config.endingSubtitle || ' ');
+
+    const htmlId = config.endingHtmlId;
+    const htmlUrl = htmlId ? this.app.getEndingHtmlUrl() : null;
+    const isHtmlMode = visible && !!htmlId && !!htmlUrl;
+    toggleClass(this.endingOverlay, 'is-html-mode', isHtmlMode);
+    if (isHtmlMode && htmlUrl) {
+      if (this.endingFrameUrl !== htmlUrl) {
+        this.endingFrameUrl = htmlUrl;
+        this.endingFrame.src = htmlUrl;
+      }
+    } else if (this.endingFrameUrl !== null) {
+      this.endingFrameUrl = null;
+      this.endingFrame.src = 'about:blank';
+    }
 
     const hintVisible = visible && this.app.isEndingAudioHintVisible();
     this.setHidden(this.endingHint, !hintVisible);

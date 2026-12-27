@@ -26,6 +26,31 @@ export interface OpeningAudioUi {
   warmupActive: boolean;
 }
 
+/** 暖场屏（位于开场屏之前）运行状态 */
+export interface WarmupUi {
+  hasTrack: boolean;
+  hint: boolean;
+  muted: boolean;
+  volume: number;
+  roleLabel: string;
+  /** 倒计时配置秒数（0 = 未启用） */
+  countdownTotal: number;
+  /** 倒计时剩余秒数 */
+  countdownRemaining: number;
+  /** 倒计时已结束（已暂停音乐或等待手动继续） */
+  countdownDone: boolean;
+  /** 暖场音乐当前暂停（倒计时结束暂停或自动播放被拦截之外的用户级暂停） */
+  musicPaused: boolean;
+  /** 暖场音乐正在出声 */
+  musicPlaying: boolean;
+  /** 暖场音乐候选首数 */
+  trackCount: number;
+  /** 顺序播放模式已播完整个列表（未开循环） */
+  playlistDone: boolean;
+  /** 当前播放的暖场曲名（没有则为空字符串） */
+  currentName: string;
+}
+
 export interface AppApi {
   // ---------- 只读状态 ----------
   getPrograms(): Program[];
@@ -54,12 +79,21 @@ export interface AppApi {
   /** 当前实际在播的角色音乐（试听优先）；没有则为 null */
   getActiveRole(): RoleName | null;
   getOpeningAudioUi(): OpeningAudioUi;
+  getWarmupUi(): WarmupUi;
   isEndingAudioHintVisible(): boolean;
   getImageUrlFor(id: string | null): string | null;
   getOpeningHtmlUrl(): string | null;
+  getWarmupHtmlUrl(): string | null;
+  getEndingHtmlUrl(): string | null;
+  /** 节目专属过场音乐候选（来自节目文件夹内标记子文件夹/标记前缀文件） */
+  getProgramInterludes(programId: string): Program[];
   getPreviewRole(): RoleName | null;
 
   // ---------- 阶段与播放控制 ----------
+  /** 暖场屏 → 开场屏 */
+  enterOpeningScreen(): void;
+  /** 倒计时暂停后继续播放暖场音乐 */
+  resumeWarmupMusic(): void;
   startShow(): void;
   playProgram(id: string, opts?: { resumeTime?: number; audioOnly?: boolean }): void;
   prevProgram(): void;

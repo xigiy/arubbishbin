@@ -304,7 +304,7 @@ export class PanelManager {
     let volumeText = '音量 —';
     let nextNote = '上一个 / 下一个：—';
     let playGlyph = '▶︎';
-    let playLabel = stage === 'INTERLUDE' ? '等待点播' : stage === 'ENDING' ? '已结束' : '播放';
+    let playLabel = stage === 'WARMUP' ? '进入开场屏' : stage === 'INTERLUDE' ? '等待点播' : stage === 'ENDING' ? '已结束' : '播放';
     let playAction: 'import' | 'start' | 'toggle' | null = null;
     let canPrev = false;
     let canNext = false;
@@ -318,11 +318,31 @@ export class PanelManager {
       playAction = 'import';
       playLabel = '导入文件夹';
       playGlyph = '＋';
+    } else if (stage === 'WARMUP') {
+      const ui = app.getWarmupUi();
+      if (ui.hint) stateText = '点击任意处开启声音';
+      else if (ui.musicPlaying) stateText = '暖场音乐播放中';
+      else if (ui.musicPaused && ui.countdownDone) stateText = '倒计时结束 · 暖场音乐已暂停';
+      else if (ui.playlistDone) stateText = '暖场音乐已播完';
+      else if (ui.musicPaused) stateText = '暖场音乐已暂停';
+      else stateText = '等待进入开场屏';
+      miniTitle = config.warmupTitle || '暖场屏';
+      miniSub = `暖场屏 · ${stateText}`;
+      currentTitle = `${config.warmupTitle || '暖场屏'}（暖场屏）`;
+      currentPath = '暖场屏 · 暖场音乐与倒计时；可在「流程设置」调整标题、背景、顺序播放、倒计时与自定义 HTML';
+      if (ui.hasTrack) volumeText = `暖场音量 ${ui.volume}%${ui.muted ? '（已静音）' : ''}`;
+      else if (ui.countdownTotal > 0) volumeText = '暖场音量 —';
+      playAction = 'start';
+      playLabel = '进入开场屏';
+      const warmParts: string[] = [];
+      if (ui.countdownTotal > 0) warmParts.push(ui.countdownDone ? '倒计时已结束' : `倒计时剩 ${formatTime(ui.countdownRemaining)}`);
+      if (ui.trackCount > 0) warmParts.push(`暖场曲目 ${ui.trackCount} 首${ui.currentName ? ' · 当前「' + ui.currentName + '」' : ''}`);
+      warmParts.push('进入开场屏后开始演出');
+      nextNote = warmParts.join(' · ');
     } else if (stage === 'OPENING') {
       const audioUi = app.getOpeningAudioUi();
       if (audioUi.hint) stateText = '点击任意处开启声音';
-      else if (audioUi.openingMusicActive) stateText = '开场音乐播放中';
-      else if (audioUi.warmupActive && audioUi.hasTrack) stateText = '暖场音乐播放中';
+      else if (audioUi.hasTrack) stateText = '开场音乐播放中';
       else stateText = '等待开始';
       miniTitle = config.openingTitle || '开场屏';
       miniSub = `开场屏 · ${stateText}`;
@@ -332,7 +352,7 @@ export class PanelManager {
         volumeText = `${ROLE_LABEL[audioUi.role].replace('音乐', '')}音量 ${audioUi.volume}%${audioUi.muted ? '（已静音）' : ''}`;
       }
       playAction = 'start';
-      playLabel = audioUi.openingMusicActive ? '进入节目' : '开始晚会';
+      playLabel = '开始晚会';
       nextNote = stagePrograms.length
         ? `节目单：${stagePrograms.length} 个普通节目 · 第一首「${stagePrograms[0].name}」`
         : '节目单：暂无普通节目';
@@ -479,7 +499,7 @@ export class PanelManager {
     // 简化条默认停靠右下；开场屏底部有音量工具条、视频播放时底部有视频控制条，需要抬高默认位置避免遮挡
     const lift = stage === 'PLAYING' && snap.kind === 'video' && !snap.loading && !snap.error
       ? 'video'
-      : (stage === 'OPENING' && hasPrograms ? 'opening' : '');
+      : ((stage === 'OPENING' || stage === 'WARMUP') && hasPrograms ? 'opening' : '');
     if ((this.win.dataset.lift || '') !== lift) this.win.dataset.lift = lift;
 
     // 简化条是自适应宽度：内容变化导致变宽时，若之前被拖到靠近右边缘，需要重新拉回视口内
@@ -499,6 +519,10 @@ export class PanelManager {
       return;
     }
     const stage = app.getStage();
+    if (stage === 'WARMUP') {
+      app.enterOpeningScreen();
+      return;
+    }
     if (stage === 'OPENING') {
       app.startShow();
       return;
@@ -507,7 +531,7 @@ export class PanelManager {
   }
 
   private applyStagePill(el: HTMLElement, hasPrograms: boolean, stage: Stage): void {
-    el.classList.remove('stage-empty', 'stage-opening', 'stage-playing', 'stage-interlude', 'stage-ending');
+    el.classList.remove('stage-empty', 'stage-warmup', 'stage-opening', 'stage-playing', 'stage-interlude', 'stage-ending');
     if (!hasPrograms) {
       setText(el, '待导入');
       el.classList.add('stage-empty');

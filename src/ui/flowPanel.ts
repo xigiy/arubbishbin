@@ -19,8 +19,93 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
   const cfg = app.getConfig();
 
   body.appendChild(E('div', { class: 'panel-intro' },
-    E('p', { class: 'panel-intro-text', text: '暖场、开场、过场与结束音乐从这里统一安排。修改会立即保存到本机缓存，刷新或重开浏览器后仍然保留。' })
+    E('p', { class: 'panel-intro-text', text: '暖场屏、开场屏、结束屏、角色音乐与播放流程从这里统一安排。修改会立即保存到本机缓存，刷新或重开浏览器后仍然保留。' })
   ));
+
+  const htmlOptions = (current: string | null): HTMLSelectElement => {
+    const sel = E('select', { class: 'select-input' }) as HTMLSelectElement;
+    sel.appendChild(E('option', { value: '' }, htmls.length ? '— 不使用（展示默认标题与背景） —' : '— 暂无 HTML 节目 —'));
+    htmls.forEach((p) => sel.appendChild(E('option', { value: p.id }, `${p.name}（${p.group}）`)));
+    sel.value = current && htmls.some((p) => p.id === current) ? current : '';
+    return sel;
+  };
+
+  // ------------------------------------------------------------ 暖场屏
+  const warmupTitleInput = E('input', {
+    class: 'text-input', type: 'text', id: 'flow-warmup-title', value: cfg.warmupTitle,
+    maxlength: 40, autocomplete: 'off',
+    placeholder: '例如：暖场候场',
+    onInput: (ev: Event) => app.updateConfig({ warmupTitle: (ev.target as HTMLInputElement).value }),
+  }) as HTMLInputElement;
+  const warmupSubtitleInput = E('input', {
+    class: 'text-input', type: 'text', id: 'flow-warmup-subtitle', value: cfg.warmupSubtitle,
+    maxlength: 60, autocomplete: 'off',
+    placeholder: '例如：请稍候，晚会即将开始',
+    onInput: (ev: Event) => app.updateConfig({ warmupSubtitle: (ev.target as HTMLInputElement).value }),
+  }) as HTMLInputElement;
+  const warmupColorValue = E('span', { class: 'color-value', text: cfg.warmupBgColor.toUpperCase() });
+  const warmupColorInput = E('input', {
+    class: 'color-input', type: 'color', id: 'flow-warmup-color', value: cfg.warmupBgColor,
+    'aria-label': '暖场屏背景颜色',
+    onInput: (ev: Event) => {
+      const v = (ev.target as HTMLInputElement).value;
+      warmupColorValue.textContent = v.toUpperCase();
+      app.updateConfig({ warmupBgColor: v });
+    },
+  }) as HTMLInputElement;
+  const warmupImageSelect = E('select', {
+    class: 'select-input', id: 'flow-warmup-image',
+    onChange: (ev: Event) => app.updateConfig({ warmupBgImageId: (ev.target as HTMLSelectElement).value || null }),
+  }) as HTMLSelectElement;
+  warmupImageSelect.appendChild(E('option', { value: '' }, images.length ? '— 不使用图片（纯色） —' : '— 暂无图片节目，先用纯色 —'));
+  mediaOptions(images).forEach((opt) => warmupImageSelect.appendChild(opt));
+  warmupImageSelect.value = cfg.warmupBgImageId && images.some((p) => p.id === cfg.warmupBgImageId) ? cfg.warmupBgImageId : '';
+
+  const warmupHtmlSelect = htmlOptions(cfg.warmupHtmlId);
+  warmupHtmlSelect.id = 'flow-warmup-html';
+  warmupHtmlSelect.addEventListener('change', () => app.updateConfig({ warmupHtmlId: warmupHtmlSelect.value || null }));
+
+  const warmupSeqCheckbox = E('input', {
+    type: 'checkbox',
+    id: 'flow-warmup-sequential',
+    checked: cfg.warmupSequential,
+    onChange: (ev: Event) => app.updateConfig({ warmupSequential: (ev.target as HTMLInputElement).checked }),
+  }) as HTMLInputElement;
+  const warmupCountdownInput = E('input', {
+    class: 'text-input', type: 'number', id: 'flow-warmup-countdown', value: String(cfg.warmupCountdownSec),
+    min: '0', max: '86400', step: '1', inputmode: 'numeric', autocomplete: 'off',
+    onChange: (ev: Event) => {
+      const raw = Number((ev.target as HTMLInputElement).value);
+      const sec = isFinite(raw) ? Math.min(86400, Math.max(0, Math.round(raw))) : 0;
+      (ev.target as HTMLInputElement).value = String(sec);
+      app.updateConfig({ warmupCountdownSec: sec });
+      app.toast(sec > 0 ? `暖场倒计时已设为 ${sec} 秒` : '已关闭暖场倒计时', 'info');
+    },
+  }) as HTMLInputElement;
+
+  const warmupSection = E('section', { class: 'panel-section' },
+    E('h3', { class: 'panel-section-title', text: '暖场屏' }),
+    E('p', { class: 'panel-section-desc', text: '位于开场屏之前：配置了暖场音乐或暖场 HTML 时，打开页面会先进入暖场屏，显示暖场标题、副标题、倒计时与「进入开场屏」按钮，同时播放暖场音乐；两者都未配置时直接进入开场屏。' }),
+    field('暖场标题', warmupTitleInput, { controlId: 'flow-warmup-title' }),
+    field('暖场副标题', warmupSubtitleInput, { controlId: 'flow-warmup-subtitle' }),
+    E('div', { class: 'field-grid' },
+      field('背景颜色', E('div', { class: 'color-control' }, warmupColorInput, warmupColorValue), { controlId: 'flow-warmup-color' }),
+      field('背景图片（铺满屏幕）', warmupImageSelect, { controlId: 'flow-warmup-image' })
+    ),
+    field('高级：使用 HTML 作为暖场屏内容', warmupHtmlSelect, {
+      controlId: 'flow-warmup-html',
+      hint: '选择后全屏 iframe 展示该 HTML，默认标题/副标题/背景暂时隐藏，仅保留倒计时、「进入开场屏」按钮、提示与音量控件。文件名含「暖场屏 / warmup」的 HTML 会在导入时自动填入，可在此改选或清除。',
+    }),
+    E('label', { class: 'check-row', for: 'flow-warmup-sequential' },
+      warmupSeqCheckbox,
+      E('span', { text: '暖场多首音乐按顺序播放（关闭则每次进入随机选一首）' })
+    ),
+    field('暖场倒计时（秒，0 = 不启用）', warmupCountdownInput, {
+      controlId: 'flow-warmup-countdown',
+      hint: '倒计时结束后自动暂停暖场音乐（保留播放进度），暖场屏会出现「继续播放暖场音乐」按钮，也可直接点「进入开场屏」。修改秒数会在暖场屏中重新开始倒计时。',
+    })
+  );
+  body.appendChild(warmupSection);
 
   // ------------------------------------------------------------ 开场屏
   const openingTitleInput = E('input', {
@@ -63,7 +148,7 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
 
   const openingSection = E('section', { class: 'panel-section' },
     E('h3', { class: 'panel-section-title', text: '开场屏' }),
-    E('p', { class: 'panel-section-desc', text: '打开页面且已有节目时首先进入开场屏：中央显示主标题、副标题与开始按钮，并循环播放开场音乐。' }),
+    E('p', { class: 'panel-section-desc', text: '位于暖场屏之后（未启用暖场屏时第一步）：中央显示主标题、副标题与「开始晚会」按钮，并循环播放开场音乐；未配置开场音乐时静音等待。' }),
     field('主标题', openingTitleInput, { controlId: 'flow-opening-title' }),
     field('副标题', openingSubtitleInput, { controlId: 'flow-opening-subtitle' }),
     E('div', { class: 'field-grid' },
@@ -72,7 +157,7 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
     ),
     field('高级：使用 HTML 作为开场屏内容', openingHtmlSelect, {
       controlId: 'flow-opening-html',
-      hint: '选择后将优先以 iframe 全屏展示该 HTML，默认标题/副标题/背景图暂时隐藏，仅保留「开始晚会」按钮与音量控件。HTML 内的动画或交互由该文件自行负责（在沙箱 iframe 中运行）。',
+      hint: '选择后全屏 iframe 展示该 HTML，默认标题/副标题/背景暂时隐藏，仅保留「开始晚会」按钮与音量控件。文件名含「开场屏 / opening」的 HTML 会在导入时自动填入，可在此改选或清除。HTML 内的动画由该文件自行负责（在沙箱 iframe 中运行）。',
     })
   );
   body.appendChild(openingSection);
@@ -108,6 +193,10 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
   mediaOptions(images).forEach((opt) => endingImageSelect.appendChild(opt));
   endingImageSelect.value = cfg.endingBgImageId && images.some((p) => p.id === cfg.endingBgImageId) ? cfg.endingBgImageId : '';
 
+  const endingHtmlSelect = htmlOptions(cfg.endingHtmlId);
+  endingHtmlSelect.id = 'flow-ending-html';
+  endingHtmlSelect.addEventListener('change', () => app.updateConfig({ endingHtmlId: endingHtmlSelect.value || null }));
+
   const endingSection = E('section', { class: 'panel-section' },
     E('h3', { class: 'panel-section-title', text: '结束屏' }),
     E('p', { class: 'panel-section-desc', text: '点击「结束晚会」并确认后全屏显示：大号结束标题、副标题与背景，同时循环播放结束音乐。' }),
@@ -116,15 +205,19 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
     E('div', { class: 'field-grid' },
       field('背景颜色', E('div', { class: 'color-control' }, endingColorInput, endingColorValue), { controlId: 'flow-ending-color' }),
       field('背景图片（铺满屏幕）', endingImageSelect, { controlId: 'flow-ending-image' })
-    )
+    ),
+    field('高级：使用 HTML 作为结束屏内容', endingHtmlSelect, {
+      controlId: 'flow-ending-html',
+      hint: '选择后全屏 iframe 展示该 HTML，默认标题/副标题/背景暂时隐藏，仅保留底部「返回节目」「关闭晚会」按钮。文件名含「结束屏 / ending / outro」的 HTML 会在导入时自动填入，可在此改选或清除。',
+    })
   );
   body.appendChild(endingSection);
 
   // ------------------------------------------------------------ 角色音乐
   const roleSection = E('section', { class: 'panel-section' },
     E('h3', { class: 'panel-section-title', text: '角色音乐' }),
-    E('p', { class: 'panel-section-desc', text: '暖场、开场、过场、结束各可配置一到多首。可从已导入的音频或视频（取音轨）中选择，并单独设置循环与音量。导入文件夹时也会按命名规则自动填入未配置的角色；同一角色有多首时，每次进入该阶段随机播放其中一首。' }),
-    E('p', { class: 'panel-section-desc check-row-desc', text: '开场屏优先循环暖场音乐；未配置暖场时循环开场音乐。若同时配置了暖场与开场：点击「开始晚会」先播放开场音乐，再次点击「进入节目」（或开场音乐播完）进入过场。' })
+    E('p', { class: 'panel-section-desc', text: '暖场、开场、过场、结束各可配置一到多首。可从已导入的音频或视频（取音轨）中选择，并单独设置循环与音量。导入文件夹时也会按命名规则自动填入未配置的角色；有多首候选时，默认每次进入该阶段随机播放其中一首（暖场可在上方开启「按顺序播放」）。' }),
+    E('p', { class: 'panel-section-desc check-row-desc', text: '阶段顺序：暖场屏 → 开场屏 → 节目（节目之间为过场）→ 结束屏。暖场屏只播暖场音乐并执行暖场倒计时；点击「进入开场屏」后暖场淡出，开场屏只播开场音乐；点击「开始晚会」进入第一个节目前的过场。' })
   );
 
   const previewButtons: Partial<Record<RoleName, HTMLButtonElement>> = {};
@@ -162,7 +255,8 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
       'aria-label': ROLE_LABEL[role] + '曲目',
     }) as HTMLSelectElement;
     if (isPool) {
-      select.appendChild(E('option', { value: '__pool__' }, `随机播放（${candidateIds.length} 首）：${candidateNames.join(' / ')}`));
+      const seq = role === 'warmup' && cfg.warmupSequential;
+      select.appendChild(E('option', { value: '__pool__' }, `${seq ? '按顺序播放' : '随机播放'}（${candidateIds.length} 首）：${candidateNames.join(' / ')}`));
     }
     select.appendChild(E('option', { value: '' }, media.length ? '— 未选择 —' : '— 暂无音频/视频节目 —'));
     media.forEach((p) => select.appendChild(E('option', { value: p.id }, `${p.name}（${TYPE_LABEL[p.type]} · ${p.group}）`)));
@@ -240,8 +334,11 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
       E('div', { class: 'role-track-row' }, select, previewBtn, clearBtn)
     );
     if (isPool) {
+      const seq = role === 'warmup' && cfg.warmupSequential;
       card.appendChild(
-        E('div', { class: 'role-pool-hint', text: `随机曲目池：${candidateNames.join('、')}（每次进入该阶段随机播放其中一首）` })
+        E('div', { class: 'role-pool-hint', text: seq
+          ? `顺序曲目池：${candidateNames.join(' → ')}（按此顺序依次播放；未开启循环时播完最后一首会停住等待进入开场屏）`
+          : `随机曲目池：${candidateNames.join('、')}（每次进入该阶段随机播放其中一首）` })
       );
     }
     card.appendChild(E('div', { class: 'role-options-row' }, loopLabel, volumeRow));
@@ -260,15 +357,15 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
         )
       );
       card.appendChild(
-        E('div', { class: 'role-card-hint', text: '过场状态默认以 30% 音量循环播放；下一个节目开始播放时立即淡出停止，节目结束后自动恢复。有多首候选时每次过场随机选一首。' })
+        E('div', { class: 'role-card-hint', text: '过场状态默认以 30% 音量循环播放；下一个节目开始播放时立即淡出停止，节目结束后自动恢复。有多首候选时每次过场随机选一首。若某个节目文件夹内带有专属过场标记（如 节目文件夹/warmup/ 下的音乐，或 interlude-xxx.mp3、过场xxx.mp3 等），该节目过场时优先播放它的专属曲目；没有专属曲目时回退到这里的全局过场。' })
       );
     } else if (role === 'warmup') {
       card.appendChild(
-        E('div', { class: 'role-card-hint', text: '开场屏等待时优先循环播放暖场音乐（默认音量 70%）。若同时配置了开场音乐，点击「开始晚会」后暖场淡出并播放开场音乐。' })
+        E('div', { class: 'role-card-hint', text: '暖场屏等待时播放暖场音乐（默认音量 70%）。多首时可在上方开启「按顺序播放」；设置倒计时后，倒计时归零会暂停暖场音乐，可点击暖场屏上的「继续播放暖场音乐」恢复。点击「进入开场屏」后暖场淡出停止。' })
       );
     } else if (role === 'opening') {
       card.appendChild(
-        E('div', { class: 'role-card-hint', text: '未配置暖场音乐时，开场屏直接循环播放开场音乐；配置了暖场音乐时，开场音乐在点击「开始晚会」后播放，再次点击「进入节目」或播完（未循环时）进入过场。' })
+        E('div', { class: 'role-card-hint', text: '开场屏只循环播放开场音乐；点击「开始晚会」后淡出并进入过场。未配置开场音乐时开场屏静音等待（不阻断流程）。' })
       );
     }
     roleSection.appendChild(card);
@@ -282,13 +379,24 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
     checked: cfg.autoplayNext,
     onChange: (ev: Event) => app.updateConfig({ autoplayNext: (ev.target as HTMLInputElement).checked }),
   }) as HTMLInputElement;
+  const gridCheckbox = E('input', {
+    type: 'checkbox',
+    id: 'flow-grid-anim',
+    checked: cfg.gridAnim,
+    onChange: (ev: Event) => app.updateConfig({ gridAnim: (ev.target as HTMLInputElement).checked }),
+  }) as HTMLInputElement;
   const flowSection = E('section', { class: 'panel-section' },
     E('h3', { class: 'panel-section-title', text: '播放流程' }),
     E('label', { class: 'check-row', for: 'flow-autoplay-next' },
       autoplayCheckbox,
       E('span', { class: 'check-row-title', text: '自动连播：节目播放结束后自动播放下一个节目' })
     ),
-    E('p', { class: 'panel-section-desc check-row-desc', text: '关闭时（默认），音频/视频播放结束会回到过场状态并恢复过场音乐，等待人工点击下一个节目。开启后，节目结束直接接续列表中的下一个可播放节目（遇到仅跳转新窗口的网页节目会自动跳过），最后一个节目播完后仍回到过场。' })
+    E('p', { class: 'panel-section-desc check-row-desc', text: '关闭时（默认），音频/视频播放结束会回到过场状态并恢复过场音乐，等待人工点击下一个节目。开启后，节目结束直接接续列表中的下一个可播放节目（遇到仅跳转新窗口的网页节目会自动跳过），最后一个节目播完后仍回到过场。' }),
+    E('label', { class: 'check-row', for: 'flow-grid-anim' },
+      gridCheckbox,
+      E('span', { class: 'check-row-title', text: '网格动画：各舞台屏幕叠加向左下方无限平移的细线网格' })
+    ),
+    E('p', { class: 'panel-section-desc check-row-desc', text: '网格动画为纯 CSS 位移，对低配设备友好；关闭后所有舞台屏幕不再显示网格。系统开启「减少动态效果」时网格自动静止。' })
   );
   body.appendChild(flowSection);
 

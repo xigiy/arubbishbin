@@ -142,6 +142,7 @@ function matchRolePrefix(baseLower: string, prefix: string): boolean {
 }
 
 export const STAGE_LABEL: Record<Stage, string> = {
+  WARMUP: '暖场屏',
   OPENING: '开场屏',
   PLAYING: '演出中',
   INTERLUDE: '过场',
@@ -154,6 +155,11 @@ export function createDefaultRoleTrack(volume: number): RoleTrackConfig {
 
 export function createDefaultFlowConfig(): FlowConfig {
   return {
+    warmupTitle: '暖场候场',
+    warmupSubtitle: '请稍候，晚会即将开始',
+    warmupBgColor: '#141326',
+    warmupBgImageId: null,
+    warmupHtmlId: null,
     openingTitle: 'XX 联欢会',
     openingSubtitle: '欢迎各位',
     openingBgColor: '#1a1328',
@@ -163,12 +169,16 @@ export function createDefaultFlowConfig(): FlowConfig {
     endingSubtitle: '我们来年再会',
     endingBgColor: '#1c1114',
     endingBgImageId: null,
+    endingHtmlId: null,
     warmupMusic: createDefaultRoleTrack(70),
     openingMusic: createDefaultRoleTrack(100),
     interludeMusic: createDefaultRoleTrack(30),
     endingMusic: createDefaultRoleTrack(100),
+    warmupSequential: true,
+    warmupCountdownSec: 0,
     interludeEnabled: true,
     autoplayNext: false,
+    gridAnim: true,
     useMSE: true,
     audioOutputId: '',
   };
@@ -181,6 +191,7 @@ export function createDefaultState(): PersistedState {
     currentTime: 0,
     endingClosed: false,
     audioOnly: false,
+    interludeOwnerId: null,
   };
 }
 
@@ -212,7 +223,15 @@ export function normalizeFlowConfig(raw: any): FlowConfig {
   const color = (v: any, fb: string): string => (typeof v === 'string' && HEX_COLOR_RE.test(v) ? v : fb);
   const idOrNull = (v: any): string | null => (typeof v === 'string' && v ? v : null);
   const bool = (v: any, fb: boolean): boolean => (typeof v === 'boolean' ? v : fb);
+  const countdown = typeof r.warmupCountdownSec === 'number' && isFinite(r.warmupCountdownSec)
+    ? clamp(Math.round(r.warmupCountdownSec), 0, 86400)
+    : d.warmupCountdownSec;
   return {
+    warmupTitle: str(r.warmupTitle, d.warmupTitle),
+    warmupSubtitle: str(r.warmupSubtitle, d.warmupSubtitle),
+    warmupBgColor: color(r.warmupBgColor, d.warmupBgColor),
+    warmupBgImageId: idOrNull(r.warmupBgImageId),
+    warmupHtmlId: idOrNull(r.warmupHtmlId),
     openingTitle: str(r.openingTitle, d.openingTitle),
     openingSubtitle: str(r.openingSubtitle, d.openingSubtitle),
     openingBgColor: color(r.openingBgColor, d.openingBgColor),
@@ -222,12 +241,16 @@ export function normalizeFlowConfig(raw: any): FlowConfig {
     endingSubtitle: str(r.endingSubtitle, d.endingSubtitle),
     endingBgColor: color(r.endingBgColor, d.endingBgColor),
     endingBgImageId: idOrNull(r.endingBgImageId),
+    endingHtmlId: idOrNull(r.endingHtmlId),
     warmupMusic: normalizeRoleTrack(r.warmupMusic, d.warmupMusic),
     openingMusic: normalizeRoleTrack(r.openingMusic, d.openingMusic),
     interludeMusic: normalizeRoleTrack(r.interludeMusic, d.interludeMusic),
     endingMusic: normalizeRoleTrack(r.endingMusic, d.endingMusic),
+    warmupSequential: bool(r.warmupSequential, d.warmupSequential),
+    warmupCountdownSec: countdown,
     interludeEnabled: bool(r.interludeEnabled, d.interludeEnabled),
     autoplayNext: bool(r.autoplayNext, d.autoplayNext),
+    gridAnim: bool(r.gridAnim, d.gridAnim),
     useMSE: bool(r.useMSE, d.useMSE),
     audioOutputId: str(r.audioOutputId, d.audioOutputId),
   };
@@ -237,16 +260,18 @@ export function normalizePersistedState(raw: any): PersistedState {
   const d = createDefaultState();
   if (!raw || typeof raw !== 'object') return d;
   const r = raw;
-  const stages: Stage[] = ['OPENING', 'PLAYING', 'INTERLUDE', 'ENDING'];
+  const stages: Stage[] = ['WARMUP', 'OPENING', 'PLAYING', 'INTERLUDE', 'ENDING'];
   const stage = typeof r.stage === 'string' && (stages as string[]).indexOf(r.stage) !== -1 ? (r.stage as Stage) : d.stage;
   const currentProgramId = typeof r.currentProgramId === 'string' && r.currentProgramId ? r.currentProgramId : null;
   const ct = typeof r.currentTime === 'number' && isFinite(r.currentTime) && r.currentTime >= 0 ? r.currentTime : 0;
+  const interludeOwnerId = typeof r.interludeOwnerId === 'string' && r.interludeOwnerId ? r.interludeOwnerId : null;
   return {
     stage,
     currentProgramId,
     currentTime: ct,
     endingClosed: typeof r.endingClosed === 'boolean' ? r.endingClosed : false,
     audioOnly: typeof r.audioOnly === 'boolean' ? r.audioOnly : false,
+    interludeOwnerId,
   };
 }
 
@@ -288,4 +313,61 @@ export function detectRoleFromPath(relativePath: string): RoleName | null {
 
 export function isMediaProgram(p: Program | null | undefined): p is Program {
   return !!p && (p.type === 'audio' || p.type === 'video');
+}
+
+// ------------------------------------------------------------------ 节目专属过场音乐（文件夹语法）
+
+/**
+ * 节目文件夹内的专属过场音乐标记子文件夹名（不区分大小写；比较时忽略空格、下划线、连字符）。
+ * 用户示例中的 `warmup` / `暖场` 与常见的 `interlude` / `过场` / `transition` / `bgm` 等均可。
+ */
+const SCOPED_INTERLUDE_FOLDER_KEYS: string[] = [
+  'interlude', 'interludemusic', 'transition', 'transitionmusic', 'bgm', 'bridge', 'leadin',
+  'warmup', 'warmupmusic', 'prelude', 'prescreen',
+  '过场', '过场音乐', '过场配乐', '串场', '串场音乐', '暖场', '暖场音乐', '暖场配乐', '候场', '候场音乐',
+];
+
+/** 标记文件夹名规整：小写并去掉空格 / 下划线 / 连字符 */
+export function normalizeMarkerToken(seg: string): string {
+  return String(seg || '').trim().toLowerCase().replace(/[\s_\-]+/g, '');
+}
+
+export function isScopedInterludeFolderName(seg: string): boolean {
+  return SCOPED_INTERLUDE_FOLDER_KEYS.indexOf(normalizeMarkerToken(seg)) !== -1;
+}
+
+/** 节目文件夹内直接放置的专属过场音乐文件名前缀（warmup / 暖场 / interlude / 过场 等） */
+const SCOPED_INTERLUDE_PREFIXES: string[] = [
+  'interlude', 'transition', 'bgm', 'bridge', 'leadin',
+  'warmup', 'prelude', 'prescreen',
+  '过场', '串场', '暖场', '候场',
+];
+
+export function isScopedInterludeBaseName(baseNoExt: string): boolean {
+  const clean = parseFileNameSyntax(baseNoExt).displayBase.toLowerCase();
+  for (let i = 0; i < SCOPED_INTERLUDE_PREFIXES.length; i++) {
+    if (matchRolePrefix(clean, SCOPED_INTERLUDE_PREFIXES[i])) return true;
+  }
+  return false;
+}
+
+// ------------------------------------------------------------------ 自定义屏幕 HTML 自动识别
+
+export type ScreenKind = 'warmup' | 'opening' | 'ending';
+
+const SCREEN_NAME_RULES: Array<{ kind: ScreenKind; names: string[] }> = [
+  { kind: 'warmup', names: ['暖场屏', '暖场画面', '暖场页面', '暖场', 'warmupscreen', 'warmuppage', 'warmup', 'prescreen', 'preshow', 'prelude'] },
+  { kind: 'opening', names: ['开场屏', '开场画面', '开场页面', '开场', 'openingscreen', 'openingpage', 'opening'] },
+  { kind: 'ending', names: ['结束屏', '结束画面', '结束页面', '结束', 'endingscreen', 'endingpage', 'ending', 'outroscreen', 'outropage', 'outro', 'finale'] },
+];
+
+/** 按去掉扩展名的展示名识别自定义屏幕 HTML（如 暖场屏.html / 开场屏.html / 结束屏.html） */
+export function detectHtmlScreenKind(displayBase: string): ScreenKind | null {
+  const norm = normalizeMarkerToken(displayBase);
+  if (!norm) return null;
+  for (let r = 0; r < SCREEN_NAME_RULES.length; r++) {
+    const rule = SCREEN_NAME_RULES[r];
+    if (rule.names.indexOf(norm) !== -1) return rule.kind;
+  }
+  return null;
 }
