@@ -362,7 +362,6 @@ class StageApp implements AppApi {
         ? saved.pendingProgramId
         : null;
       this.interludeCursorId = savedPending;
-      this.panels.open('programs');
       this.state = {
         stage: 'INTERLUDE', currentProgramId: null, currentTime: 0, endingClosed: false,
         audioOnly: this.audioOnly, interludeOwnerId: this.interludeOwnerId,
@@ -804,8 +803,7 @@ class StageApp implements AppApi {
     this.interludeOwnerId = null;
     this.interludeCursorId = this.firstPlayableId();
     this.lastEscAt = 0;
-    // 进入过场时自动展开控制台并定位到节目单，方便直接点选下一个节目
-    this.panels.open('programs');
+    // 进入过场时保持当前悬浮窗模式（简化条 / 详细窗口 / 收起），不自动展开详细窗口
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
     // 开场音乐淡出 → 过场音乐以配置的低音量循环（RolePlayer.setRole 内部先淡出旧曲目）
@@ -993,8 +991,7 @@ class StageApp implements AppApi {
     this.interludeCursorId = this.firstPlayableId();
     this.rolePick = null;
     this.lastEscAt = 0;
-    // 返回过场时自动展开控制台并定位到节目单
-    this.panels.open('programs');
+    // 返回过场时保持当前悬浮窗模式，不自动展开详细窗口
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
     this.syncRoleForStage();
@@ -1041,8 +1038,7 @@ class StageApp implements AppApi {
     this.interludeCursorId = pending;
     this.resetWarmupPlayback();
     this.rolePick = null;
-    // 回到过场时自动展开控制台并定位到节目单，方便直接点下一个节目
-    this.panels.open('programs');
+    // 回到过场时保持当前悬浮窗模式（简化条不自动变成详细窗口）
     this.player.release();
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
