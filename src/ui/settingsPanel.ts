@@ -35,7 +35,7 @@ export function renderSettingsPanel(app: AppApi, body: HTMLElement): PanelContro
       mseCheckbox,
       E('span', { class: 'check-row-title', text: '优先用 MediaSource 分片流式播放较大的视频（推荐）' })
     ),
-    E('p', { class: 'panel-section-desc', text: `当视频文件大于 ${formatBytes(MSE_MIN_BYTES)} 且浏览器支持 MediaSource 时，播放器会按 5MB 分片从 IndexedDB 读取并顺序追加，边播边读、及时清理已播缓冲，避免把约 1GB 的视频整体读入内存。流式加载失败时会自动回退为「分片拼接 Blob」。关闭本开关则始终使用 Blob 拼接方式。` }),
+    E('p', { class: 'panel-section-desc', text: `当视频文件大于 ${formatBytes(MSE_MIN_BYTES)} 且浏览器支持 MediaSource 时，播放器会按 5MB 分片从本地缓存（IndexedDB 分片 / OPFS 整文件 / 会话内存）读取并顺序追加，边播边读、及时清理已播缓冲，避免把约 1GB 的视频整体读入内存。流式加载失败时会自动回退为「分片拼接 Blob」。关闭本开关则始终使用 Blob 拼接方式。` }),
     E('div', { class: 'status-line' },
       E('span', { class: 'status-badge ' + (mseSupported ? 'status-ok' : 'status-warn'), text: mseSupported ? '当前浏览器支持 MediaSource' : '当前浏览器不支持 MediaSource' }),
       E('span', { class: 'status-note', text: mseSupported ? '不支持时自动回退，不会报错中断播放。' : '将自动使用「分片拼接 Blob + objectURL」方式播放。' })

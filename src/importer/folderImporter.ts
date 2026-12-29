@@ -1,5 +1,5 @@
-// 文件夹导入：类型识别、.url 解析、保留相对路径、分片写入与进度/取消支持。
-// 不一次性读入整个文件：每次只对 5MB 的 slice 调用 arrayBuffer() 并立刻写入 IndexedDB。
+// 文件夹导入：类型识别、.url 解析、保留相对路径、多种缓存方式写入与进度/取消支持。
+// 缓存方式：indexedDB 5MB 分片（默认）/ OPFS 整文件不分片 / 不缓存（仅本次会话内存引用）。
 //
 // 文件夹语法（节选）：
 //   - `1-节目一/` 这类数字前缀文件夹作为一个节目（文件夹内主文件为节目内容，名称为去掉前缀的文件夹名）；
@@ -16,9 +16,16 @@ import {
   typeFromExt,
 } from '../constants';
 import { parseFileNameSyntax } from '../naming';
-import type { ImportProgress, Program, ProgramType, WebOpenMode } from '../types';
+import type { CacheMode, ImportProgress, Program, ProgramCacheStore, ProgramType, WebOpenMode } from '../types';
 import { normalizeHttpUrl, yieldToUi } from '../utils';
-import { deleteProgramWithChunks, putChunk, putProgram } from '../storage/repository';
+import {
+  deleteProgramWithChunks,
+  isOpfsSupported,
+  putChunk,
+  putMemoryFile,
+  putProgram,
+  writeOpfsFile,
+} from '../storage/repository';
 
 export interface ScanFileItem {
   kind: 'file';
@@ -80,11 +87,25 @@ export interface ImportOptions {
   onProgress: (progress: ImportProgress) => void;
   /** 每处理完一片/一个文件检查一次，返回 true 立即中止并回滚本次写入 */
   isCancelled: () => boolean;
+  /** 缓存方式（默认 idb：IndexedDB 5MB 分片） */
+  cacheMode?: CacheMode;
+  /** 单个文件超过该字节数时跳过缓存，仅保留本次会话内存引用；0 = 不限制 */
+  cacheMaxBytes?: number;
+}
+
+export interface CacheStoreCounts {
+  idb: number;
+  opfs: number;
+  memory: number;
 }
 
 export interface ImportResult {
   programs: Program[];
   cancelled: boolean;
+  /** 本批次各缓存位置的文件数量（网页快捷方式不计入） */
+  storeCounts?: CacheStoreCounts;
+  /** 请求了 OPFS 但浏览器不支持或写入失败，已回退为 IndexedDB 分片 */
+  opfsFallback?: boolean;
 }
 
 let idSeq = 0;
@@ -530,6 +551,37 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
   return { items, ignored, totalBytes, configs };
 }
 
+async function writeIdbChunks(
+  id: string,
+  file: File,
+  name: string,
+  options: ImportOptions,
+  onBytes: (bytes: number) => void
+): Promise<void> {
+  const chunkCount = file.size <= 0 ? 0 : Math.ceil(file.size / CHUNK_SIZE);
+  let offset = 0;
+  for (let idx = 0; idx < chunkCount; idx++) {
+    if (options.isCancelled()) throw new ImportCancelledError();
+    const end = Math.min(file.size, offset + CHUNK_SIZE);
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await readSlice(file, offset, end);
+    } catch (err) {
+      throw new Error(`读取文件「${name}」失败`);
+    }
+    if (options.isCancelled()) throw new ImportCancelledError();
+    try {
+      await putChunk(id, idx, buffer);
+    } catch (err) {
+      throw new Error(`写入缓存失败（可能是浏览器存储空间不足）：${String((err as any)?.message || err)}`);
+    }
+    onBytes(buffer.byteLength);
+    offset = end;
+    // 每写完一片让出一次主线程，确保进度条刷新与取消按钮可响应
+    await yieldToUi();
+  }
+}
+
 async function readSlice(file: File, start: number, end: number): Promise<ArrayBuffer> {
   const slice = file.slice(start, end);
   if (typeof (slice as any).arrayBuffer === 'function') {
@@ -557,6 +609,11 @@ class ImportCancelledError extends Error {
 export async function importItems(items: ScanItem[], options: ImportOptions): Promise<ImportResult> {
   const total = items.length;
   const totalBytes = items.reduce((sum, it) => sum + (it.kind === 'file' ? it.file.size : 0), 0);
+  const cacheMode: CacheMode = options.cacheMode || 'idb';
+  const cacheMaxBytes = options.cacheMaxBytes && options.cacheMaxBytes > 0 ? options.cacheMaxBytes : 0;
+  let opfsAllowed = cacheMode === 'opfs' && isOpfsSupported();
+  let opfsFallback = false;
+  const storeCounts: CacheStoreCounts = { idb: 0, opfs: 0, memory: 0 };
   let done = 0;
   let bytesDone = 0;
   let order = options.startOrder;
@@ -622,31 +679,47 @@ export async function importItems(items: ScanItem[], options: ImportOptions): Pr
       }
 
       const file = item.file;
-      const chunkCount = file.size <= 0 ? 0 : Math.ceil(file.size / CHUNK_SIZE);
       createdIds.push(id);
-      let offset = 0;
-      for (let idx = 0; idx < chunkCount; idx++) {
-        if (options.isCancelled()) throw new ImportCancelledError();
-        const end = Math.min(file.size, offset + CHUNK_SIZE);
-        let buffer: ArrayBuffer;
-        try {
-          buffer = await readSlice(file, offset, end);
-        } catch (err) {
-          throw new Error(`读取文件「${item.name}」失败`);
-        }
-        if (options.isCancelled()) throw new ImportCancelledError();
-        try {
-          await putChunk(id, idx, buffer);
-        } catch (err) {
-          throw new Error(`写入缓存失败（可能是浏览器存储空间不足）：${String((err as any)?.message || err)}`);
-        }
-        bytesDone += buffer.byteLength;
-        offset = end;
+      const tooLarge = cacheMaxBytes > 0 && file.size > cacheMaxBytes;
+      let store: ProgramCacheStore = 'idb';
+      const onBytes = (bytes: number): void => {
+        bytesDone += bytes;
         progress(item.name);
-        // 每写完一片让出一次主线程，确保进度条刷新与取消按钮可响应
+      };
+
+      if (cacheMode === 'none' || tooLarge) {
+        // 不缓存 / 超过大小上限：只保留本次会话的 File 引用，不写入持久存储
+        if (options.isCancelled()) throw new ImportCancelledError();
+        putMemoryFile(id, file);
+        store = 'memory';
+        bytesDone += file.size;
+        progress(item.name);
         await yieldToUi();
+      } else if (cacheMode === 'opfs' && opfsAllowed) {
+        try {
+          await writeOpfsFile(id, file, {
+            onBytes,
+            isCancelled: () => options.isCancelled(),
+          });
+          store = 'opfs';
+        } catch (err) {
+          if (options.isCancelled() || (err && (err as any).name === 'ImportCancelledError')) {
+            throw new ImportCancelledError();
+          }
+          // OPFS 写入失败（不支持 / 空间不足等）：回退到 IndexedDB 分片继续导入
+          opfsAllowed = false;
+          opfsFallback = true;
+          await writeIdbChunks(id, file, item.name, options, onBytes);
+          store = 'idb';
+        }
+      } else {
+        if (cacheMode === 'opfs' && !opfsAllowed) opfsFallback = true;
+        await writeIdbChunks(id, file, item.name, options, onBytes);
+        store = 'idb';
       }
       if (options.isCancelled()) throw new ImportCancelledError();
+      base.cacheStore = store;
+      storeCounts[store]++;
       await putProgram(base);
       programs.push(base);
       if (item.scopedRole && item.ownerFolderKey) {
@@ -658,7 +731,7 @@ export async function importItems(items: ScanItem[], options: ImportOptions): Pr
       progress(item.name);
       await yieldToUi();
     }
-    return { programs, cancelled: false };
+    return { programs, cancelled: false, storeCounts, opfsFallback };
   } catch (err) {
     await cleanup();
     if (err instanceof ImportCancelledError || (err && (err as any).name === 'ImportCancelledError')) {

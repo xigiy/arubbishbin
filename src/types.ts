@@ -10,6 +10,12 @@ export type WebOpenMode = 'iframe' | 'window';
 /** 角色音乐：暖场（开场屏等待）、开场（点击开始后）、过场、结束 */
 export type RoleName = 'warmup' | 'opening' | 'interlude' | 'ending';
 
+/** 缓存方式：IndexedDB 5MB 分片（默认） / OPFS 整文件（不分片） / 不缓存（仅本次会话内存引用） */
+export type CacheMode = 'idb' | 'opfs' | 'none';
+
+/** 单个节目文件实际所在的缓存位置：memory 表示未写入持久存储，仅本次会话有效 */
+export type ProgramCacheStore = 'idb' | 'opfs' | 'memory';
+
 /** 浏览器对某个节目格式/编码的支持程度 */
 export type SupportLevel = 'yes' | 'maybe' | 'no';
 
@@ -48,6 +54,8 @@ export interface Program {
   scopedRole?: 'interlude';
   /** 由数字前缀文件夹（节目文件夹）展开得到的节目：不参与全局角色音乐前缀自动识别 */
   fromFolder?: boolean;
+  /** 文件缓存位置（旧版缓存没有该字段，按 IndexedDB 分片处理）；web 节目无文件缓存，不设置 */
+  cacheStore?: ProgramCacheStore;
 }
 
 export interface RoleTrackConfig {
@@ -113,6 +121,10 @@ export interface FlowConfig {
   useMSE: boolean;
   /** 视频无法被浏览器直接播放时，是否自动用 ffmpeg.wasm 兜底解析（首次需加载约 31MB 核心） */
   ffmpegFallback: boolean;
+  /** 导入时的缓存方式：idb（IndexedDB 分片，默认）/ opfs（OPFS 整文件，不分片）/ none（不缓存，仅本次会话） */
+  cacheMode: CacheMode;
+  /** 单个文件超过该大小（MB）时跳过缓存，仅保留本次会话内存引用；0 = 不限制 */
+  cacheMaxFileMB: number;
   /** 音频输出设备 ID；空字符串表示系统默认。浏览器不支持 setSinkId 时忽略 */
   audioOutputId: string;
 }

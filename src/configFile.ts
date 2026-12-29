@@ -5,8 +5,11 @@
 //   interlude.subtitle=下一个节目即将开始
 //   ending.title=感谢观看
 //   music.interlude.volume=30
+//   cache.mode=opfs          # idb（默认）/ opfs / none
+//   cache.maxFileMB=800      # 超过 800MB 的文件不缓存（仅本次会话）
 
-import type { FlowConfig, RoleTrackConfig } from './types';
+import type { CacheMode, FlowConfig, RoleTrackConfig } from './types';
+import { CACHE_MAX_FILE_MB_LIMIT } from './constants';
 import { clamp } from './utils';
 
 export interface ConfigEntry {
@@ -64,6 +67,16 @@ function parseNumber(value: string): number | null {
   return typeof n === 'number' && isFinite(n) ? n : null;
 }
 
+/** 解析缓存方式取值：idb / opfs / none（兼容常见别名与中文） */
+export function parseCacheModeValue(value: string): CacheMode | null {
+  const v = value.trim().toLowerCase();
+  if (!v) return null;
+  if (v === 'idb' || v === 'indexeddb' || v === 'indexed-db' || v === 'chunk' || v === 'chunks' || v === '分片' || v === '默认') return 'idb';
+  if (v === 'opfs' || v === 'opfs整文件' || v === 'opfs-whole' || v === 'opfs-file') return 'opfs';
+  if (v === 'none' || v === 'off' || v === 'no' || v === 'memory' || v === 'mem' || v === 'nocache' || v === 'no-cache' || v === '不缓存' || v === '关闭') return 'none';
+  return null;
+}
+
 /** 解析 config.txt 文本；纯文本 UTF-8，忽略空行与 # / ; / // 开头的整行注释 */
 export function parseConfigText(text: string): ParsedConfigText {
   const clean = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
@@ -106,7 +119,8 @@ type ConfigField =
   | 'warmupSequential' | 'warmupCountdownSec'
   | 'musicWarmupVolume' | 'musicOpeningVolume' | 'musicInterludeVolume' | 'musicEndingVolume'
   | 'musicWarmupLoop' | 'musicOpeningLoop' | 'musicInterludeLoop' | 'musicEndingLoop'
-  | 'interludeEnabled' | 'autoplayNext' | 'gridAnim' | 'useMSE' | 'ffmpegFallback';
+  | 'interludeEnabled' | 'autoplayNext' | 'gridAnim' | 'useMSE' | 'ffmpegFallback'
+  | 'cacheMode' | 'cacheMaxFileMB';
 
 const KEY_MAP: Record<string, ConfigField> = {
   // 无前缀 title / subtitle 等价于开场屏主 / 副标题；过场屏未单独配置 interlude.title 时沿用
@@ -171,6 +185,18 @@ const KEY_MAP: Record<string, ConfigField> = {
   'play.usemse': 'useMSE',
   ffmpegfallback: 'ffmpegFallback',
   'play.ffmpegfallback': 'ffmpegFallback',
+
+  'cache.mode': 'cacheMode',
+  cache: 'cacheMode',
+  'cache.type': 'cacheMode',
+  cachetype: 'cacheMode',
+  'storage.mode': 'cacheMode',
+  'cache.maxfilemb': 'cacheMaxFileMB',
+  'cache.maxsizemb': 'cacheMaxFileMB',
+  'cache.maxfilesizemb': 'cacheMaxFileMB',
+  'cache.maxfilesize': 'cacheMaxFileMB',
+  'cache.limitmb': 'cacheMaxFileMB',
+  'cache.maxsize': 'cacheMaxFileMB',
 };
 
 function cloneTrack(t: RoleTrackConfig): RoleTrackConfig {
@@ -327,6 +353,20 @@ export function applyConfigEntries(base: FlowConfig, entries: ConfigEntry[], res
         applied++;
         break;
       }
+      case 'cacheMode': {
+        const mode = parseCacheModeValue(raw);
+        if (!mode) { warn(entry, '应为 idb / opfs / none'); break; }
+        cfg = { ...cfg, cacheMode: mode };
+        applied++;
+        break;
+      }
+      case 'cacheMaxFileMB': {
+        const n = parseNumber(raw);
+        if (n === null || n < 0) { warn(entry, '应为不小于 0 的数字（单位 MB，0 = 不限制）'); break; }
+        cfg = { ...cfg, cacheMaxFileMB: clamp(Math.round(n), 0, CACHE_MAX_FILE_MB_LIMIT) };
+        applied++;
+        break;
+      }
     }
   }
   return { config: cfg, applied, unknown, warnings };
@@ -339,6 +379,30 @@ export interface TextResolveContext {
   nextProgramName: string;
   prevProgramName: string;
   programTypeLabel: string;
+}
+
+/** 导入前即可读取的缓存设置（让本次导入立即按 config.txt 里的 cache.* 执行，无需等导入结束） */
+export interface CacheSettingsPreview {
+  mode: CacheMode | null;
+  maxFileMB: number | null;
+}
+
+/** 从 config.txt 条目中只提取缓存相关设置；未出现的项返回 null（沿用当前配置） */
+export function parseCacheSettings(entries: ConfigEntry[]): CacheSettingsPreview {
+  let mode: CacheMode | null = null;
+  let maxFileMB: number | null = null;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const field = KEY_MAP[entry.key];
+    if (field === 'cacheMode') {
+      const parsed = parseCacheModeValue(entry.value);
+      if (parsed) mode = parsed;
+    } else if (field === 'cacheMaxFileMB') {
+      const n = parseNumber(entry.value);
+      if (n !== null && n >= 0) maxFileMB = clamp(Math.round(n), 0, CACHE_MAX_FILE_MB_LIMIT);
+    }
+  }
+  return { mode, maxFileMB };
 }
 
 /** 解析屏幕标题 / 副标题中的占位符：%节目名% %节目序号% %节目总数% %下一节目名% %上一节目名% %节目类型% */

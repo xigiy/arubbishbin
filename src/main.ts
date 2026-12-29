@@ -23,10 +23,11 @@ import {
   normalizeFlowConfig,
   normalizePersistedState,
 } from './constants';
-import { applyConfigEntries, parseConfigText, resolveConfigText } from './configFile';
+import { applyConfigEntries, parseCacheSettings, parseConfigText, resolveConfigText } from './configFile';
 import type { TextResolveContext } from './configFile';
 import { parseFileNameSyntax } from './naming';
 import type {
+  CacheMode,
   FlowConfig,
   ImportProgress,
   PanelMode,
@@ -2045,15 +2046,44 @@ class StageApp implements AppApi {
         return;
       }
 
-      // 空间检查：navigator.storage.estimate() 可用时，在导入前提示空间不足
-      const estimate = await repo.getStorageEstimate();
+      // config.txt 中的缓存设置（cache.mode / cache.maxFileMB）对本次导入立即生效，优先于应用内当前设置
+      const sortedConfigs = scan.configs.slice().sort((a, b) => {
+        const da = a.relativePath.split(/[\\/]+/).filter(Boolean).length;
+        const db = b.relativePath.split(/[\\/]+/).filter(Boolean).length;
+        return da - db;
+      });
+      let effectiveCacheMode: CacheMode = this.config.cacheMode;
+      let effectiveCacheMaxMB = this.config.cacheMaxFileMB;
+      let configParseFailed = false;
+      if (sortedConfigs.length) {
+        try {
+          const preview = parseCacheSettings(parseConfigText(sortedConfigs[0].text).entries);
+          if (preview.mode) effectiveCacheMode = preview.mode;
+          if (preview.maxFileMB !== null) effectiveCacheMaxMB = preview.maxFileMB;
+        } catch (err) {
+          configParseFailed = true;
+        }
+      }
+      const cacheMaxBytes = effectiveCacheMaxMB > 0 ? effectiveCacheMaxMB * 1024 * 1024 : 0;
+      let cacheBytes = 0;
+      if (effectiveCacheMode !== 'none') {
+        for (let i = 0; i < scan.items.length; i++) {
+          const it = scan.items[i];
+          if (it.kind !== 'file') continue;
+          if (cacheMaxBytes > 0 && it.file.size > cacheMaxBytes) continue;
+          cacheBytes += it.file.size;
+        }
+      }
+
+      // 空间检查：navigator.storage.estimate() 可用时，在导入前提示空间不足（不缓存 / 超限未缓存的文件不计入）
+      const estimate = cacheBytes > 0 ? await repo.getStorageEstimate() : null;
       if (estimate && estimate.quota > 0) {
         const free = Math.max(0, estimate.quota - estimate.usage);
         const margin = 16 * 1024 * 1024;
-        if (free < scan.totalBytes + margin) {
+        if (free < cacheBytes + margin) {
           const ok = await confirmDialog({
             title: '存储空间可能不足',
-            message: `本次要导入的内容约 ${formatBytes(scan.totalBytes)}，而浏览器当前可用空间约 ${formatBytes(free)}（配额 ${formatBytes(estimate.quota)}，已使用 ${formatBytes(estimate.usage)}）。\n继续导入可能因空间不足而失败，是否仍要继续？`,
+            message: `本次要缓存的内容约 ${formatBytes(cacheBytes)}（导入总量 ${formatBytes(scan.totalBytes)}），而浏览器当前可用空间约 ${formatBytes(free)}（配额 ${formatBytes(estimate.quota)}，已使用 ${formatBytes(estimate.usage)}）。\n继续导入可能因空间不足而失败，是否仍要继续？`,
             confirmText: '仍然导入',
             cancelText: '取消',
             danger: true,
@@ -2073,6 +2103,8 @@ class StageApp implements AppApi {
           startOrder,
           onProgress: (p) => this.updateImportOverlay(p),
           isCancelled: () => this.importCancel,
+          cacheMode: effectiveCacheMode,
+          cacheMaxBytes,
         });
       } catch (err) {
         this.hideImportOverlay();
@@ -2163,12 +2195,7 @@ class StageApp implements AppApi {
       // config.txt（放在导入根目录）：应用常用配置与 %节目名% 等占位符模板
       let configApplied = 0;
       const configWarnings: string[] = [];
-      if (scan.configs.length) {
-        const sortedConfigs = scan.configs.slice().sort((a, b) => {
-          const da = a.relativePath.split(/[\\/]+/).filter(Boolean).length;
-          const db = b.relativePath.split(/[\\/]+/).filter(Boolean).length;
-          return da - db;
-        });
+      if (scan.configs.length && !configParseFailed) {
         if (sortedConfigs.length > 1) {
           configWarnings.push(`发现 ${sortedConfigs.length} 个 config.txt，仅应用路径最浅的「${sortedConfigs[0].relativePath}」`);
         }
@@ -2228,6 +2255,19 @@ class StageApp implements AppApi {
       if (configWarnings.length) {
         this.toast('config.txt 提示：' + configWarnings.join('；'), 'warn', 7000);
       }
+      // 缓存方式相关提示：OPFS 回退、未缓存文件
+      if (result.opfsFallback && effectiveCacheMode === 'opfs') {
+        this.toast('当前浏览器不支持 OPFS 整文件写入（或写入失败），已自动回退为 IndexedDB 分片缓存。', 'warn', 6500);
+      }
+      const memoryCount = result.storeCounts ? result.storeCounts.memory : 0;
+      if (memoryCount > 0) {
+        const memoryBytes = result.programs.reduce((sum, p) => sum + (p.cacheStore === 'memory' ? p.size : 0), 0);
+        const reason = effectiveCacheMode === 'none'
+          ? '「不缓存」模式'
+          : `超过缓存大小上限（${effectiveCacheMaxMB} MB）`;
+        this.toast(`${reason}：有 ${memoryCount} 个文件（约 ${formatBytes(memoryBytes)}）未写入本地缓存，仅在本次会话可用，刷新或重开页面后需重新导入。`, 'warn', 7500);
+      }
+
       const importedBytes = result.programs.reduce((sum, p) => sum + p.size, 0);
       const importedIds = new Set(result.programs.map((p) => p.id));
       const importedScreen = result.programs.filter((p) => isScreenAssetProgram(p)).length;

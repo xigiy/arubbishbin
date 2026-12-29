@@ -1,4 +1,5 @@
 import type {
+  CacheMode,
   FlowConfig,
   PersistedState,
   Program,
@@ -18,6 +19,19 @@ export const MSE_MIN_BYTES = 64 * 1024 * 1024;
 
 export const DB_NAME = 'stage-player-db';
 export const DB_VERSION = 1;
+
+export const CACHE_MODE_LABEL: Record<CacheMode, string> = {
+  idb: 'IndexedDB 分片缓存',
+  opfs: 'OPFS 整文件缓存',
+  none: '不缓存（仅本次会话）',
+};
+
+/** 单个文件缓存大小上限（MB）的允许范围；0 表示不限制 */
+export const CACHE_MAX_FILE_MB_LIMIT = 1048576;
+
+export function normalizeCacheMode(value: unknown, fallback: CacheMode = 'idb'): CacheMode {
+  return value === 'idb' || value === 'opfs' || value === 'none' ? value : fallback;
+}
 
 export const AUDIO_EXTS = ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac'];
 export const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'mkv', 'avi', 'flv', 'wmv', 'm4v', 'mpg', 'mpeg', 'ts', '3gp'];
@@ -194,6 +208,8 @@ export function createDefaultFlowConfig(): FlowConfig {
     gridAnim: true,
     useMSE: true,
     ffmpegFallback: true,
+    cacheMode: 'idb',
+    cacheMaxFileMB: 0,
     audioOutputId: '',
   };
 }
@@ -273,6 +289,10 @@ export function normalizeFlowConfig(raw: any): FlowConfig {
     gridAnim: bool(r.gridAnim, d.gridAnim),
     useMSE: bool(r.useMSE, d.useMSE),
     ffmpegFallback: bool(r.ffmpegFallback, d.ffmpegFallback),
+    cacheMode: normalizeCacheMode(r.cacheMode, d.cacheMode),
+    cacheMaxFileMB: typeof r.cacheMaxFileMB === 'number' && isFinite(r.cacheMaxFileMB)
+      ? clamp(Math.round(r.cacheMaxFileMB), 0, CACHE_MAX_FILE_MB_LIMIT)
+      : d.cacheMaxFileMB,
     audioOutputId: str(r.audioOutputId, d.audioOutputId),
   };
 }

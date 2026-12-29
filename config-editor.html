@@ -265,6 +265,7 @@
           <a href="#editor-interlude">过场屏</a>
           <a href="#editor-ending">结束屏</a>
           <a href="#editor-warmup">暖场屏与音乐</a>
+          <a href="#editor-cache">缓存方式</a>
           <a href="#guide">配置教程</a>
         </div>
       </section>
@@ -487,6 +488,31 @@
           <label class="check-row" for="f-mse"><input id="f-mse" type="checkbox" data-key="useMSE" checked><span>大视频流式播放（MediaSource，超过 64MB 的视频按需分片读取）</span></label>
           <label class="check-row" for="f-ffmpeg"><input id="f-ffmpeg" type="checkbox" data-key="ffmpegFallback" checked><span>ffmpeg 兜底解析：视频无法被浏览器直接播放时自动在本机转码（首次约 31MB 核心）</span></label>
         </section>
+
+        <!-- 缓存方式 -->
+        <section id="editor-cache" class="card section-anchor" data-config-group="缓存方式（导入时生效）">
+          <div class="card-head">
+            <span class="step">06</span>
+            <h2 class="card-title">缓存方式</h2>
+            <span class="badge badge-blue">cache</span>
+          </div>
+          <p class="card-desc">控制导入时节目文件如何保存。config.txt 中的缓存设置对本次导入立即生效（覆盖应用内「缓存管理」的当前选择）；单个文件超过上限时跳过缓存，只在本次会话保留文件引用。</p>
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="f-cache-mode">导入时的缓存方式 <span class="field-key">cache.mode</span></label>
+              <select id="f-cache-mode" class="select-input" data-key="cache.mode">
+                <option value="idb" selected>idb：IndexedDB 5MB 分片（默认，兼容旧缓存）</option>
+                <option value="opfs">opfs：OPFS 整文件（不分片，推荐大文件）</option>
+                <option value="none">none：不缓存（仅本次会话可用）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="f-cache-max">单文件缓存上限（MB，0 = 不限制） <span class="field-key">cache.maxFileMB</span></label>
+              <input id="f-cache-max" class="text-input" type="number" min="0" max="1048576" step="1" data-key="cache.maxFileMB" value="0">
+            </div>
+          </div>
+          <p class="hint">不缓存或超过上限的文件只在当前页面会话内有效：刷新或重开页面后会自动从节目列表清理，需要重新导入。旧版 config.txt 不写这两项时默认为 idb 且不限制大小；不支持 OPFS 的浏览器会自动回退为 IndexedDB 分片。</p>
+        </section>
       </form>
 
       <!-- 教程入口（移动端在编辑器下方也能看到） -->
@@ -520,6 +546,7 @@
           <li><strong>格式：</strong>每行一条 <code>key=value</code>；支持整行注释 <code>#</code>、<code>;</code>、<code>//</code>；键名不区分大小写；值可加成对引号，但颜色值不需要引号。</li>
           <li><strong>占位符：</strong>标题 / 副标题可用 <code>%节目名%</code>（当前上下文节目：过场屏为当前位置 / 即将播放的节目；开场屏 / 暖场屏为第一个节目；演出中为当前节目；结束屏为最后播放的节目）、<code>%节目序号%</code>、<code>%节目总数%</code>、<code>%下一节目名%</code>、<code>%上一节目名%</code>、<code>%节目类型%</code>。只在显示时解析，不会写死节目名。</li>
           <li><strong>引用 HTML / 图片：</strong><code>opening.html=开场屏.html</code>、<code>interlude.bgImage=图片/过场.jpg</code> 会按相对路径、文件名或展示名在已导入 / 缓存节目中匹配；找不到时给出提示并跳过该行；留空表示清除。</li>
+          <li><strong>缓存方式（可选）：</strong><code>cache.mode=idb|opfs|none</code> 指定导入时的缓存方式（<code>idb</code> = IndexedDB 5MB 分片，默认；<code>opfs</code> = OPFS 整文件不分片；<code>none</code> = 不缓存、仅本次会话可用）；<code>cache.maxFileMB=800</code> 表示单个文件超过 800MB 时不缓存（0 = 不限制）。对本次导入立即生效；旧版 config.txt 不写这两项时仍按默认 <code>idb</code> 处理。</li>
           <li><strong>示例：</strong></li>
         </ul>
         <pre># 舞台播放器 config.txt
@@ -548,7 +575,11 @@ music.ending.volume=100
 music.interlude.enabled=true
 autoplayNext=false
 gridAnim=true
-ffmpegFallback=true</pre>
+ffmpegFallback=true
+
+# 缓存方式（可选；默认 idb 分片缓存）
+# cache.mode=opfs
+# cache.maxFileMB=800</pre>
       </section>
 
       <!-- 教程：过场屏 -->
@@ -697,6 +728,8 @@ ending.html=结束屏.html</pre>
               <tr><td><code>gridAnim</code></td><td>true / false</td><td>网格背景平移动画开关</td><td>true</td></tr>
               <tr><td><code>useMSE</code></td><td>true / false</td><td>大视频（&gt; 64MB）优先 MediaSource 流式播放</td><td>true</td></tr>
               <tr><td><code>ffmpegFallback</code></td><td>true / false</td><td>视频原生播放失败时自动用 ffmpeg.wasm 兜底转码</td><td>true</td></tr>
+              <tr><td><code>cache.mode</code>（也认 <code>cache</code> / <code>cache.type</code>）</td><td><code>idb</code> / <code>opfs</code> / <code>none</code></td><td>导入时的缓存方式：IndexedDB 5MB 分片 / OPFS 整文件不分片 / 不缓存（仅本次会话可用）</td><td>idb</td></tr>
+              <tr><td><code>cache.maxFileMB</code>（也认 <code>cache.maxSizeMB</code>）</td><td>0–1048576（MB）</td><td>单个文件超过该大小时跳过缓存，仅保留本次会话引用；0 = 不限制</td><td>0</td></tr>
             </tbody>
           </table>
         </div>
@@ -950,7 +983,16 @@ ending.html=结束屏.html</pre>
         'interlude.enabled': 'music.interlude.enabled',
         'ffmpeg.fallback': 'ffmpegFallback',
         'autoplay.next': 'autoplayNext',
-        'grid.anim': 'gridAnim'
+        'grid.anim': 'gridAnim',
+        'cache': 'cache.mode',
+        'cache.type': 'cache.mode',
+        'cachetype': 'cache.mode',
+        'storage.mode': 'cache.mode',
+        'cache.maxsizemb': 'cache.maxfilemb',
+        'cache.maxfilesizemb': 'cache.maxfilemb',
+        'cache.maxfilesize': 'cache.maxfilemb',
+        'cache.limitmb': 'cache.maxfilemb',
+        'cache.maxsize': 'cache.maxfilemb'
       };
       document.getElementById('file-load').addEventListener('change', function (ev) {
         var file = ev.target.files && ev.target.files[0];
@@ -977,6 +1019,19 @@ ending.html=结束屏.html</pre>
             key = KEY_ALIASES[key] || key;
             var el = fieldsByKey[key];
             if (!el) return;
+            if (key === 'cache.mode') {
+              var mv = value.toLowerCase();
+              if (mv === 'indexeddb' || mv === 'indexed-db' || mv === 'chunk' || mv === 'chunks' || mv === '分片' || mv === '默认') value = 'idb';
+              else if (mv === 'opfs整文件' || mv === 'opfs-whole' || mv === 'opfs-file') value = 'opfs';
+              else if (mv === 'off' || mv === 'no' || mv === 'memory' || mv === 'mem' || mv === 'nocache' || mv === 'no-cache' || mv === '不缓存' || mv === '关闭') value = 'none';
+              else value = mv;
+              if (value !== 'idb' && value !== 'opfs' && value !== 'none') return;
+            } else if (key === 'cache.maxfilemb') {
+              var mb = Number(value);
+              if (!isFinite(mb) || mb < 0) return;
+              if (mb > 1048576) mb = 1048576;
+              value = String(Math.round(mb));
+            }
             if (el.type === 'checkbox') {
               var lower = value.toLowerCase();
               el.checked = lower === 'true' || lower === '1' || lower === 'on' || lower === 'yes' || lower === '开';
