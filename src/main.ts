@@ -19,6 +19,7 @@ import {
   detectRoleFromPath,
   getRoleConfig,
   isMediaProgram,
+  isScreenAssetProgram,
   normalizeFlowConfig,
   normalizePersistedState,
 } from './constants';
@@ -317,8 +318,8 @@ class StageApp implements AppApi {
     if (stage === 'OPENING' || stage === 'WARMUP') stage = this.initialStage();
     const savedCurrent = saved.currentProgramId ? this.getProgram(saved.currentProgramId) || null : null;
     let current: Program | null = savedCurrent;
-    if (stage === 'PLAYING' && (!current || (current.type === 'web' && current.openMode === 'window'))) {
-      // 上次正在播放的节目已不存在（或为外跳网页），退回过场状态
+    if (stage === 'PLAYING' && (!current || !this.isPlayableProgram(current))) {
+      // 上次正在播放的节目已不存在（或为外跳网页 / 角色音乐 / 屏幕素材），退回过场状态
       stage = 'INTERLUDE';
       current = null;
     }
@@ -428,7 +429,10 @@ class StageApp implements AppApi {
     const all = this.getOrderedPrograms();
     const out: Program[] = [];
     for (let i = 0; i < all.length; i++) {
-      if (!this.isRoleMusicProgram(all[i])) out.push(all[i]);
+      const p = all[i];
+      // 角色音乐与自动识别的自定义屏幕 HTML（暖场屏 / 开场屏 / 过场屏 / 结束屏等）不是节目
+      if (this.isRoleMusicProgram(p) || isScreenAssetProgram(p)) continue;
+      out.push(p);
     }
     return out;
   }
@@ -486,7 +490,10 @@ class StageApp implements AppApi {
   }
 
   private isPlayableProgram(p: Program | null | undefined): boolean {
-    return !!p && !(p.type === 'web' && p.openMode === 'window');
+    if (!p) return false;
+    if (p.type === 'web' && p.openMode === 'window') return false;
+    if (isScreenAssetProgram(p) || this.isRoleMusicProgram(p)) return false;
+    return true;
   }
 
   private isPlayableProgramId(id: string | null | undefined): boolean {
@@ -2222,7 +2229,14 @@ class StageApp implements AppApi {
         this.toast('config.txt 提示：' + configWarnings.join('；'), 'warn', 7000);
       }
       const importedBytes = result.programs.reduce((sum, p) => sum + p.size, 0);
-      this.toast(`导入完成：${result.programs.length} 个节目，共 ${formatBytes(importedBytes)}。`, 'success', 3600);
+      const importedIds = new Set(result.programs.map((p) => p.id));
+      const importedScreen = result.programs.filter((p) => isScreenAssetProgram(p)).length;
+      const importedNormal = this.getStagePrograms().filter((p) => importedIds.has(p.id)).length;
+      const importedRole = Math.max(0, result.programs.length - importedNormal - importedScreen);
+      const importParts = [`普通节目 ${importedNormal} 个`];
+      if (importedRole > 0) importParts.push(`角色音乐 ${importedRole} 首`);
+      if (importedScreen > 0) importParts.push(`屏幕素材 ${importedScreen} 个`);
+      this.toast(`导入完成：${importParts.join('、')}，共 ${formatBytes(importedBytes)}。`, 'success', 4200);
     } catch (err) {
       console.error(err);
       this.toast('导入失败：' + errMessage(err), 'error', 7000);

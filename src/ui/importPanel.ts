@@ -36,7 +36,7 @@ export function renderImportPanel(app: AppApi, body: HTMLElement): PanelControll
   const currentHint = count > 0
     ? E('p', {
         class: 'field-hint import-current-hint',
-        text: `当前已缓存 ${count} 个条目（普通节目与角色音乐）。再次导入会追加新节目，不会覆盖原有内容；如需重新开始，可到「缓存管理」清空全部缓存。`,
+        text: `当前已缓存 ${count} 个条目（含普通节目、角色音乐与屏幕素材）。再次导入会追加新节目，不会覆盖原有内容；如需重新开始，可到「缓存管理」清空全部缓存。`,
       })
     : E('p', {
         class: 'field-hint import-current-hint',

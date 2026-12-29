@@ -5,7 +5,7 @@
 // 简化与详细共用同一个窗口元素，各自记住拖动位置；贴边把手单独记住贴在哪一侧与高度。
 
 import type { AppApi } from '../appTypes';
-import { ROLE_CONFIG_KEY, ROLE_LABEL, STAGE_LABEL, TYPE_LABEL } from '../constants';
+import { ROLE_CONFIG_KEY, ROLE_LABEL, STAGE_LABEL, TYPE_LABEL, isScreenAssetProgram } from '../constants';
 import type { PanelMode, PanelSection, Program, RoleName, Stage } from '../types';
 import { formatBytes, formatTime, setText } from '../utils';
 import { byId, clearNode, E } from './dom';
@@ -275,7 +275,8 @@ export class PanelManager {
 
     const stagePrograms = app.getStagePrograms();
     const ordered = app.getOrderedPrograms();
-    const roleCount = Math.max(0, ordered.length - stagePrograms.length);
+    const screenCount = ordered.filter(isScreenAssetProgram).length;
+    const roleCount = Math.max(0, ordered.length - stagePrograms.length - screenCount);
     let cacheBytes = 0;
     for (let i = 0; i < ordered.length; i++) cacheBytes += ordered[i].size || 0;
     const groupSet: Record<string, true> = {};
@@ -466,7 +467,7 @@ export class PanelManager {
       }
     }
 
-    const countsText = `普通节目 ${stagePrograms.length} 个 · 分组 ${groupCount} 个 · 角色音乐 ${roleCount} 首 · 缓存 ${formatBytes(cacheBytes)}`;
+    const countsText = `普通节目 ${stagePrograms.length} 个 · 分组 ${groupCount} 个${screenCount ? ` · 屏幕素材 ${screenCount} 个` : ''} · 角色音乐 ${roleCount} 首 · 缓存 ${formatBytes(cacheBytes)}`;
 
     // ---- 应用：简化控制条
     this.applyStagePill(this.mini.badge, hasPrograms, stage);

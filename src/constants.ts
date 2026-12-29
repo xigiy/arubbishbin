@@ -395,3 +395,18 @@ export function detectHtmlScreenKind(displayBase: string): ScreenKind | null {
   }
   return null;
 }
+
+/**
+ * 是否为自动识别的自定义屏幕 HTML（暖场屏 / 开场屏 / 过场屏 / 结束屏等）。
+ * 这类 HTML 只作为流程屏幕素材（自动填入流程设置、可在「流程设置」更换），
+ * 不计入节目单、节目数量、上一曲 / 下一曲与自动连播序列；仍保留在缓存管理中。
+ */
+export function isScreenAssetProgram(program: Pick<Program, 'type' | 'name' | 'relativePath'>): boolean {
+  if (program.type !== 'html') return false;
+  const rel = String(program.relativePath || '').replace(/\\/g, '/');
+  const file = rel.split('/').pop() || String(program.name || '');
+  const baseNoExt = file.replace(/\.[^.]+$/, '');
+  const parsed = parseFileNameSyntax(baseNoExt);
+  const displayBase = parsed.displayBase || baseNoExt || String(program.name || '');
+  return !!detectHtmlScreenKind(displayBase);
+}

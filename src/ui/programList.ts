@@ -1,7 +1,7 @@
 // 节目单：按子文件夹分组展示，支持点击播放、上下移动、重命名/编辑网页、删除。
 
 import type { AppApi } from '../appTypes';
-import { ROLE_AUTO_HINT, TYPE_LABEL } from '../constants';
+import { ROLE_AUTO_HINT, TYPE_LABEL, isScreenAssetProgram } from '../constants';
 import type { Program, RoleName } from '../types';
 import { formatBytes } from '../utils';
 import { clearNode, E } from './dom';
@@ -20,7 +20,15 @@ export class ProgramList {
     const allOrdered = this.app.getOrderedPrograms();
     const totalSize = ordered.reduce((sum, p) => sum + p.size, 0);
     const allSize = allOrdered.reduce((sum, p) => sum + p.size, 0);
-    const roleCount = Math.max(0, allOrdered.length - ordered.length);
+    // 自动识别的自定义屏幕 HTML（暖场屏 / 开场屏 / 过场屏 / 结束屏等）只作为流程屏幕素材，不算节目
+    const screenPrograms = allOrdered.filter(isScreenAssetProgram);
+    const screenCount = screenPrograms.length;
+    const screenSize = screenPrograms.reduce((sum, p) => sum + p.size, 0);
+    const roleCount = Math.max(0, allOrdered.length - ordered.length - screenCount);
+    const roleSize = Math.max(0, allSize - totalSize - screenSize);
+    const screenPart = screenCount ? ` · 屏幕素材 ${screenCount} 个（不计入节目单）` : '';
+    const buildSummary = (groupCount: number): string =>
+      `普通节目 ${ordered.length} 个 · 分组 ${groupCount} 个${screenPart} · 角色音乐 ${roleCount} 首（${formatBytes(roleSize)}）· 缓存合计 ${formatBytes(allSize)}`;
     this.countEl.textContent = ordered.length ? `${ordered.length} 个节目 · ${formatBytes(totalSize)}` : '0 个节目';
     clearNode(this.container);
 
@@ -33,7 +41,7 @@ export class ProgramList {
         E('div', { class: 'list-empty list-empty-compact' },
           E('div', { class: 'list-empty-mark', text: '◇' }),
           E('div', { class: 'list-empty-title', text: '暂无普通节目' }),
-          E('div', { class: 'list-empty-sub', text: '角色音乐不在节目单中显示，可在下方「流程设置」中管理；点击「＋ 导入」添加节目，或「＋ 添加网页」' })
+          E('div', { class: 'list-empty-sub', text: '角色音乐与自定义屏幕 HTML（暖场屏 / 开场屏 / 过场屏 / 结束屏等）不算节目、不在节目单中显示，可在下方「流程设置」中管理；点击「＋ 导入」添加节目，或「＋ 添加网页」' })
         )
       );
     } else {
@@ -52,7 +60,7 @@ export class ProgramList {
       let displayIndex = 0;
 
       if (this.summaryEl) {
-        this.summaryEl.textContent = `普通节目 ${ordered.length} 个 · 分组 ${groups.length} 个 · 角色音乐 ${roleCount} 首（${formatBytes(allSize - totalSize)}）· 缓存合计 ${formatBytes(allSize)}`;
+        this.summaryEl.textContent = buildSummary(groups.length);
       }
 
       for (let g = 0; g < groups.length; g++) {
@@ -75,7 +83,7 @@ export class ProgramList {
     }
 
     if (this.summaryEl && !ordered.length) {
-      this.summaryEl.textContent = `普通节目 0 个 · 角色音乐 ${roleCount} 首（${formatBytes(allSize - totalSize)}）· 缓存合计 ${formatBytes(allSize)}`;
+      this.summaryEl.textContent = buildSummary(0);
     }
 
     this.container.appendChild(this.buildStageMarker('ending') as HTMLElement);

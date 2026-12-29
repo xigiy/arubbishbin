@@ -24,7 +24,7 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
 
   const htmlOptions = (current: string | null): HTMLSelectElement => {
     const sel = E('select', { class: 'select-input' }) as HTMLSelectElement;
-    sel.appendChild(E('option', { value: '' }, htmls.length ? '— 不使用（展示默认标题与背景） —' : '— 暂无 HTML 节目 —'));
+    sel.appendChild(E('option', { value: '' }, htmls.length ? '— 不使用（展示默认标题与背景） —' : '— 暂无可用 HTML —'));
     htmls.forEach((p) => sel.appendChild(E('option', { value: p.id }, `${p.name}（${p.group}）`)));
     sel.value = current && htmls.some((p) => p.id === current) ? current : '';
     return sel;
@@ -142,7 +142,7 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
     class: 'select-input', id: 'flow-opening-html',
     onChange: (ev: Event) => app.updateConfig({ openingHtmlId: (ev.target as HTMLSelectElement).value || null }),
   }) as HTMLSelectElement;
-  openingHtmlSelect.appendChild(E('option', { value: '' }, htmls.length ? '— 不使用（展示默认标题与背景） —' : '— 暂无 HTML 节目 —'));
+  openingHtmlSelect.appendChild(E('option', { value: '' }, htmls.length ? '— 不使用（展示默认标题与背景） —' : '— 暂无可用 HTML —'));
   htmls.forEach((p) => openingHtmlSelect.appendChild(E('option', { value: p.id }, `${p.name}（${p.group}）`)));
   openingHtmlSelect.value = cfg.openingHtmlId && htmls.some((p) => p.id === cfg.openingHtmlId) ? cfg.openingHtmlId : '';
 
