@@ -1646,20 +1646,22 @@ class StageApp implements AppApi {
     }
   }
 
-  /** 在暖场屏 / 开场屏等待阶段，配置变化后让初始屏幕与「是否配置暖场」保持一致 */
+  /**
+   * 配置变化后：若当前仍在暖场屏，但暖场已不可用（曲目与自定义 HTML 都被移除），切回开场屏。
+   * 反向不自动切换：用户已进入开场屏时，修改音量等配置不应把阶段弹回暖场屏；
+   * 需要返回暖场时可用「上一个」/ < 手动回去。
+   */
   private syncInitialStage(): void {
     if (!this.initialized || !this.programs.length) return;
-    if (this.stage !== 'WARMUP' && this.stage !== 'OPENING') return;
-    const target = this.initialStage();
-    if (target === this.stage) return;
-    this.stage = target;
+    if (this.stage !== 'WARMUP') return;
+    if (this.hasWarmupScreen()) return;
+    this.stage = 'OPENING';
     this.currentProgramId = null;
     this.endingClosed = false;
     this.interludeOwnerId = null;
     this.rolePick = null;
     this.lastEscAt = 0;
     this.resetWarmupPlayback();
-    if (target === 'WARMUP') this.startWarmupCountdown();
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
     this.syncRoleForStage();
