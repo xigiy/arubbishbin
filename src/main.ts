@@ -714,13 +714,24 @@ class StageApp implements AppApi {
 
   getSnapshot(): PlayerSnapshot {
     const snap = this.player.getSnapshot();
-    if (this.stage === 'PLAYING' && this.currentProgramId) {
-      snap.hasPrev = !!this.getAdjacent(this.currentProgramId, -1);
-      snap.hasNext = !!this.getAdjacent(this.currentProgramId, 1);
+    if (this.stage === 'WARMUP') {
+      // 暖场屏视作节目 0：不可再往前，下一个进入开场屏
+      snap.hasPrev = false;
+      snap.hasNext = this.programs.length > 0;
+    } else if (this.stage === 'OPENING') {
+      // 开场屏同样视作节目 0：上一个回暖场屏（若启用），下一个开始晚会
+      snap.hasPrev = this.hasWarmupScreen();
+      snap.hasNext = this.programs.length > 0;
+    } else if (this.stage === 'PLAYING' && this.currentProgramId) {
+      // 第一个节目的上一个目标是开场屏（节目 0），因此始终可回退
+      const list = this.getPlayablePrograms();
+      const idx = list.findIndex((p) => p.id === this.currentProgramId);
+      snap.hasPrev = idx >= 0;
+      snap.hasNext = idx >= 0 && idx < list.length - 1;
     } else if (this.stage === 'INTERLUDE') {
       const cursor = this.getCursorProgram();
       if (cursor) {
-        snap.hasPrev = !!this.getAdjacent(cursor.id, -1);
+        snap.hasPrev = true;
         snap.hasNext = true;
       }
     }
@@ -764,9 +775,49 @@ class StageApp implements AppApi {
     this.rolePick = null;
     this.stage = 'OPENING';
     this.currentProgramId = null;
+    this.interludeCursorId = null;
     this.endingClosed = false;
     this.interludeOwnerId = null;
     this.lastEscAt = 0;
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    this.syncRoleForStage();
+  }
+
+  /** 开场屏 → 暖场屏（节目 0 之间的回退：重新开始暖场音乐与倒计时） */
+  private enterWarmupScreen(): void {
+    if (this.stage !== 'OPENING' || !this.hasWarmupScreen()) return;
+    if (this.previewRole) this.abortPreview();
+    this.playToken++;
+    this.player.release();
+    this.resetWarmupPlayback();
+    this.rolePick = null;
+    this.stage = 'WARMUP';
+    this.currentProgramId = null;
+    this.interludeCursorId = null;
+    this.endingClosed = false;
+    this.interludeOwnerId = null;
+    this.lastEscAt = 0;
+    this.startWarmupCountdown();
+    this.persistStateNow({ currentTime: 0 });
+    this.renderAll();
+    this.syncRoleForStage();
+  }
+
+  /** 从节目 / 过场回退到开场屏（开场屏视作节目 0，不占用节目序号） */
+  private enterOpeningFromNav(): void {
+    if (this.stage !== 'INTERLUDE' && this.stage !== 'PLAYING') return;
+    if (this.previewRole) this.abortPreview();
+    this.playToken++;
+    this.stage = 'OPENING';
+    this.currentProgramId = null;
+    this.interludeOwnerId = null;
+    this.interludeCursorId = null;
+    this.endingClosed = false;
+    this.rolePick = null;
+    this.lastEscAt = 0;
+    this.resetWarmupPlayback();
+    this.player.release();
     this.persistStateNow({ currentTime: 0 });
     this.renderAll();
     this.syncRoleForStage();
@@ -884,17 +935,29 @@ class StageApp implements AppApi {
    * 过场屏中点击则把当前位置再往前移一个节目（仍停在过场屏，不直接播放）。
    */
   prevProgram(): void {
+    if (this.stage === 'WARMUP') return;
+    if (this.stage === 'OPENING') {
+      // 开场屏（节目 0）的上一个 = 暖场屏（节目 0，若启用）
+      if (this.hasWarmupScreen()) this.enterWarmupScreen();
+      return;
+    }
     if (this.stage === 'PLAYING') {
       if (!this.currentProgramId) return;
       const prev = this.getAdjacent(this.currentProgramId, -1);
+      // 第一个节目的上一个目标 = 开场屏（视作节目 0）
       if (prev) this.enterAdjacentFromPlaying(this.currentProgramId, prev);
+      else this.enterOpeningFromNav();
       return;
     }
     if (this.stage === 'INTERLUDE') {
       const cursor = this.getCursorProgram();
       if (!cursor) return;
       const prev = this.getAdjacent(cursor.id, -1);
-      if (!prev) return;
+      // 过场当前位置在第一个节目时，继续「上一个」回到开场屏（节目 0）
+      if (!prev) {
+        this.enterOpeningFromNav();
+        return;
+      }
       this.interludeCursorId = prev.id;
       this.persistStateNow({ currentTime: 0 });
       this.renderAll();
@@ -906,6 +969,16 @@ class StageApp implements AppApi {
    * 过场屏中点击则开始播放「当前位置」对应的节目（节目1 → 过场屏 → 节目2 → 过场屏 …）。
    */
   nextProgram(): void {
+    if (this.stage === 'WARMUP') {
+      // 暖场屏（节目 0）的下一个 = 开场屏（节目 0）
+      this.enterOpeningScreen();
+      return;
+    }
+    if (this.stage === 'OPENING') {
+      // 开场屏的下一个 = 开始晚会（进入节目 1 前的过场）
+      this.startShow();
+      return;
+    }
     if (this.stage === 'PLAYING') {
       if (!this.currentProgramId) return;
       const next = this.getAdjacent(this.currentProgramId, 1);
@@ -2578,6 +2651,18 @@ class StageApp implements AppApi {
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
 
     const onButtonOrLink = target instanceof Element ? !!target.closest('button, a') : false;
+
+    // < / >（以及未按 Shift 的 , / .）：上一个 / 下一个，可跨暖场屏、开场屏与节目导航
+    if (ev.key === '<' || ev.key === ',') {
+      ev.preventDefault();
+      this.prevProgram();
+      return;
+    }
+    if (ev.key === '>' || ev.key === '.') {
+      ev.preventDefault();
+      this.nextProgram();
+      return;
+    }
 
     if (ev.key === ' ' || ev.code === 'Space' || ev.key === 'Spacebar') {
       if (onButtonOrLink) return; // 键盘用户聚焦按钮时保留原生空格激活

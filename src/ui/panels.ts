@@ -274,6 +274,9 @@ export class PanelManager {
     const endingClosed = app.isEndingClosed();
 
     const stagePrograms = app.getStagePrograms();
+    // 可播放节目（跳过「跳转新窗口」型网页），供节目序号、上一个 / 下一个与节目 0 衔接使用
+    const playablePrograms = stagePrograms.filter((p) => !(p.type === 'web' && p.openMode === 'window'));
+    const hasWarmupStage = app.getRolePool('warmup').length > 0 || !!config.warmupHtmlId;
     const ordered = app.getOrderedPrograms();
     const screenCount = ordered.filter(isScreenAssetProgram).length;
     const roleCount = Math.max(0, ordered.length - stagePrograms.length - screenCount);
@@ -307,8 +310,8 @@ export class PanelManager {
     let playGlyph = '▶︎';
     let playLabel = stage === 'WARMUP' ? '进入开场屏' : stage === 'INTERLUDE' ? '等待点播' : stage === 'ENDING' ? '已结束' : '播放';
     let playAction: 'import' | 'start' | 'toggle' | null = null;
-    let canPrev = false;
-    let canNext = false;
+    let canPrev = snap.hasPrev;
+    let canNext = snap.hasNext;
     let canStop = false;
     let canMute = false;
     let muteText = '静音';
@@ -329,9 +332,9 @@ export class PanelManager {
       else stateText = '等待进入开场屏';
       const warmTitle = app.renderText(config.warmupTitle) || '暖场屏';
       miniTitle = warmTitle;
-      miniSub = `暖场屏 · ${stateText}`;
-      currentTitle = `${warmTitle}（暖场屏）`;
-      currentPath = '暖场屏 · 暖场音乐与倒计时；可在「流程设置」调整标题、背景、顺序播放、倒计时与自定义 HTML';
+      miniSub = `暖场屏（节目 0） · ${stateText}`;
+      currentTitle = `${warmTitle}（暖场屏 · 节目 0）`;
+      currentPath = '暖场屏视作节目 0（不占节目序号）· 下一个进入开场屏；可在「流程设置」调整标题、背景、顺序播放、倒计时与自定义 HTML';
       if (ui.hasTrack) volumeText = `暖场音量 ${ui.volume}%${ui.muted ? '（已静音）' : ''}`;
       else if (ui.countdownTotal > 0) volumeText = '暖场音量 —';
       playAction = 'start';
@@ -339,7 +342,7 @@ export class PanelManager {
       const warmParts: string[] = [];
       if (ui.countdownTotal > 0) warmParts.push(ui.countdownDone ? '倒计时已结束' : `倒计时剩 ${formatTime(ui.countdownRemaining)}`);
       if (ui.trackCount > 0) warmParts.push(`暖场曲目 ${ui.trackCount} 首${ui.currentName ? ' · 当前「' + ui.currentName + '」' : ''}`);
-      warmParts.push('进入开场屏后开始演出');
+      warmParts.push('下一个：进入开场屏（节目 0）');
       nextNote = warmParts.join(' · ');
     } else if (stage === 'OPENING') {
       const audioUi = app.getOpeningAudioUi();
@@ -348,17 +351,16 @@ export class PanelManager {
       else stateText = '等待开始';
       const openTitle = app.renderText(config.openingTitle) || '开场屏';
       miniTitle = openTitle;
-      miniSub = `开场屏 · ${stateText}`;
-      currentTitle = `${openTitle}（开场屏）`;
-      currentPath = '开场屏 · 等待开始；可在「流程设置」调整标题、背景、自定义 HTML 与角色音乐';
+      miniSub = `开场屏（节目 0） · ${stateText}`;
+      currentTitle = `${openTitle}（开场屏 · 节目 0）`;
+      currentPath = '开场屏视作节目 0（不占节目序号）· 上一个回暖场屏（若启用），下一个开始晚会；可在「流程设置」调整标题、背景、自定义 HTML 与角色音乐';
       if (audioUi.hasTrack) {
         volumeText = `${ROLE_LABEL[audioUi.role].replace('音乐', '')}音量 ${audioUi.volume}%${audioUi.muted ? '（已静音）' : ''}`;
       }
       playAction = 'start';
       playLabel = '开始晚会';
-      nextNote = stagePrograms.length
-        ? `节目单：${stagePrograms.length} 个普通节目 · 第一首「${stagePrograms[0].name}」`
-        : '节目单：暂无普通节目';
+      const firstPlayable = playablePrograms[0] || null;
+      nextNote = `节目 0（不计入序号） · 上一个：${hasWarmupStage ? '暖场屏（节目 0）' : '—'} · 下一个：开始晚会${firstPlayable ? ` → 「${firstPlayable.name}」` : ''} · 普通节目 ${stagePrograms.length} 个`;
     } else if (stage === 'PLAYING') {
       canStop = true;
       canPrev = snap.hasPrev;
@@ -412,16 +414,17 @@ export class PanelManager {
       let prevP: Program | null = null;
       let nextP: Program | null = null;
       let positionText = '';
+      let currentIdx = -1;
       if (current) {
-        const list = stagePrograms.filter((p) => !(p.type === 'web' && p.openMode === 'window'));
-        const idx = list.findIndex((p) => p.id === current.id);
-        if (idx !== -1) {
-          prevP = idx > 0 ? list[idx - 1] : null;
-          nextP = idx < list.length - 1 ? list[idx + 1] : null;
-          positionText = `第 ${idx + 1} / ${list.length} 个`;
+        currentIdx = playablePrograms.findIndex((p) => p.id === current.id);
+        if (currentIdx !== -1) {
+          prevP = currentIdx > 0 ? playablePrograms[currentIdx - 1] : null;
+          nextP = currentIdx < playablePrograms.length - 1 ? playablePrograms[currentIdx + 1] : null;
+          positionText = `第 ${currentIdx + 1} / ${playablePrograms.length} 个`;
         }
       }
-      nextNote = `上一个：${prevP ? prevP.name : '—'} · 下一个：${nextP ? nextP.name : '—'}${positionText ? ' · ' + positionText : ''}`;
+      const prevLabel = prevP ? prevP.name : (currentIdx === 0 ? '开场屏（节目 0）' : '—');
+      nextNote = `上一个：${prevLabel} · 下一个：${nextP ? nextP.name : '—'}${positionText ? ' · ' + positionText : ''}`;
     } else if (stage === 'INTERLUDE') {
       canPrev = snap.hasPrev;
       canNext = snap.hasNext;
@@ -431,13 +434,13 @@ export class PanelManager {
       miniTitle = '过场';
       currentTitle = '过场画面';
       if (cursor) {
-        const list = stagePrograms.filter((p) => !(p.type === 'web' && p.openMode === 'window'));
-        const idx = list.findIndex((p) => p.id === cursor.id);
-        const position = idx !== -1 ? `第 ${idx + 1} / ${list.length} 个` : '';
+        const idx = playablePrograms.findIndex((p) => p.id === cursor.id);
+        const position = idx !== -1 ? `第 ${idx + 1} / ${playablePrograms.length} 个` : '';
+        const prevHint = idx === 0 ? '返回开场屏（节目 0）' : '移回上一节目';
         miniSub = `${interludeTitle} · 当前位置：${cursor.name}`;
         currentTitle = `过场画面 · 当前位置：${cursor.name}（${TYPE_LABEL[cursor.type]}）`;
         currentPath = `下一个将播放：${cursor.url || cursor.relativePath}${position ? ' · ' + position : ''}`;
-        nextNote = `当前位置：${cursor.name}${position ? '（' + position + '）' : ''} · 「下一个」开始播放 · 「上一个」移回上一节目`;
+        nextNote = `当前位置：${cursor.name}${position ? '（' + position + '）' : ''} · 「下一个」开始播放 · 「上一个」${prevHint}`;
       } else {
         miniSub = `${interludeTitle} · 等待点播节目`;
         currentPath = '过场画面正在显示 · 在节目单中点击节目开始播放';
@@ -469,18 +472,36 @@ export class PanelManager {
 
     const countsText = `普通节目 ${stagePrograms.length} 个 · 分组 ${groupCount} 个${screenCount ? ` · 屏幕素材 ${screenCount} 个` : ''} · 角色音乐 ${roleCount} 首 · 缓存 ${formatBytes(cacheBytes)}`;
 
+    // 上一个 / 下一个按钮提示：暖场屏与开场屏视作节目 0，与节目 1 前后衔接
+    let prevTitle = '将当前位置移到上一个节目并进入过场屏';
+    let nextTitle = '将当前位置移到下一个节目并进入过场屏';
+    if (stage === 'WARMUP') {
+      prevTitle = '已是第一个环节（暖场屏，节目 0）';
+      nextTitle = '下一个：进入开场屏（节目 0）';
+    } else if (stage === 'OPENING') {
+      prevTitle = hasWarmupStage ? '上一个：返回暖场屏（节目 0）' : '已是第一个环节（开场屏，节目 0）';
+      nextTitle = '下一个：开始晚会';
+    } else if (stage === 'INTERLUDE') {
+      const cursor = app.getCursorProgram();
+      const cidx = cursor ? playablePrograms.findIndex((p) => p.id === cursor.id) : -1;
+      prevTitle = cidx === 0 ? '上一个：返回开场屏（节目 0）' : '把当前位置移到上一个节目（仍停在过场屏）';
+      nextTitle = '开始播放当前位置节目';
+    } else if (stage === 'PLAYING') {
+      const pidx = current ? playablePrograms.findIndex((p) => p.id === current.id) : -1;
+      prevTitle = pidx === 0 ? '上一个：返回开场屏（节目 0）' : '将当前位置移到上一个节目并进入过场屏';
+      nextTitle = '将当前位置移到下一个节目并进入过场屏';
+    }
+
     // ---- 应用：简化控制条
     this.applyStagePill(this.mini.badge, hasPrograms, stage);
     setText(this.mini.title, miniTitle);
     setText(this.mini.sub, miniSub);
     this.mini.prev.disabled = !canPrev;
     this.mini.next.disabled = !canNext;
-    this.mini.prev.title = stage === 'INTERLUDE'
-      ? '把当前位置移到上一个节目（仍停在过场屏）'
-      : '将当前位置移到上一个节目并进入过场屏';
-    this.mini.next.title = stage === 'INTERLUDE'
-      ? '开始播放当前位置节目'
-      : '将当前位置移到下一个节目并进入过场屏';
+    this.mini.prev.title = prevTitle;
+    this.mini.next.title = nextTitle;
+    this.mini.prev.setAttribute('aria-label', prevTitle);
+    this.mini.next.setAttribute('aria-label', nextTitle);
     this.mini.play.disabled = !playAction;
     setText(this.mini.play, playGlyph);
     const playHint = playAction === 'import'
@@ -510,12 +531,10 @@ export class PanelManager {
     }
     this.status.prev.disabled = !canPrev;
     this.status.nextBtn.disabled = !canNext;
-    this.status.prev.title = stage === 'INTERLUDE'
-      ? '把当前位置移到上一个节目（仍停在过场屏）'
-      : '将当前位置移到上一个节目并进入过场屏';
-    this.status.nextBtn.title = stage === 'INTERLUDE'
-      ? '开始播放当前位置节目'
-      : '将当前位置移到下一个节目并进入过场屏';
+    this.status.prev.title = prevTitle;
+    this.status.nextBtn.title = nextTitle;
+    this.status.prev.setAttribute('aria-label', prevTitle);
+    this.status.nextBtn.setAttribute('aria-label', nextTitle);
     this.status.stop.disabled = !canStop;
     this.status.mute.disabled = !canMute;
     setText(this.status.mute, muteText);

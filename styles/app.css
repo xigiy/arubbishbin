@@ -322,6 +322,16 @@ h1, h2, h3, p { margin-top: 0; }
   border-color: rgba(233, 183, 92, 0.7);
   background: rgba(233, 183, 92, 0.13);
 }
+.stage-marker-index {
+  flex: none;
+  width: 1.25rem;
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.stage-marker.is-active .stage-marker-index { color: var(--gold-bright); }
 .stage-marker-badge {
   flex: none;
   padding: 0.16rem 0.46rem;

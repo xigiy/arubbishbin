@@ -457,7 +457,7 @@
             <h2 class="card-title">角色音乐与播放流程</h2>
             <span class="badge badge-blue">music / flow</span>
           </div>
-          <p class="card-desc">角色音乐的候选曲目仍由导入时的文件夹语法 / 文件名自动识别或应用内「流程设置」管理；这里可以覆盖音量、循环与播放流程开关。</p>
+          <p class="card-desc">角色音乐的候选曲目仍由导入时的文件夹语法 / 文件名自动识别或应用内「流程设置」管理；这里可以覆盖音量、循环与播放流程开关。暖场屏与开场屏视作节目 0（不占节目序号），可用 ◁ ▷ 或键盘 <code>&lt;</code> / <code>&gt;</code> 与节目 1 往返切换。</p>
           <div class="field-row">
             <div class="field">
               <label class="field-label" for="f-vol-warmup">暖场音乐音量（0–100） <span class="field-key">music.warmup.volume</span></label>
@@ -549,6 +549,7 @@
           <li><strong>引用 HTML / 图片：</strong><code>opening.html=开场屏.html</code>、<code>interlude.bgImage=图片/过场.jpg</code> 会按相对路径、文件名或展示名在已导入 / 缓存节目中匹配；找不到时给出提示并跳过该行；留空表示清除。</li>
           <li><strong>缓存方式（可选）：</strong><code>cache.mode=idb|opfs|none</code> 指定导入时的缓存方式（<code>idb</code> = IndexedDB 5MB 分片，默认；<code>opfs</code> = OPFS 整文件不分片；<code>none</code> = 不缓存、仅本次会话可用）；<code>cache.maxFileMB=800</code> 表示单个文件超过 800MB 时不缓存（0 = 不限制）。对本次导入立即生效；旧版 config.txt 不写这两项时仍按默认 <code>idb</code> 处理。</li>
           <li><strong>播放与过场行为：</strong>音频 / 视频自然播放结束后默认把进度归零到 00:00 并暂停在当前节目；<code>autoplayNext=true</code> 时自动接续下一个节目（第四个节目播完不再自动跳过，最后一个同样归零暂停）。<code>autoplayOnEnter</code>（默认 <code>false</code>）控制进入节目后是否自动播放：关闭时进入节目停在 00:00 暂停，点击播放键 / 按空格后才开始；开启时进入即播。旧版 config.txt 不写 <code>autoplayOnEnter</code> 时默认为不自动播放。</li>
+          <li><strong>节目 0（暖场屏 / 开场屏）与导航：</strong>暖场屏与开场屏都视作节目 0，<strong>不占用节目序号</strong>，普通节目仍从 1 开始编号，<code>%节目序号%</code> / <code>%节目总数%</code> 也只统计普通节目。简化条 / 详细概览的 ◁ ▷ 按钮与键盘 <code>&lt;</code> / <code>&gt;</code>（也支持 <code>,</code> / <code>.</code>）可在 <code>暖场屏 → 开场屏 → 过场 → 节目一 → …</code> 之间往返：开场屏按「上一个」回暖场屏（若启用暖场），节目 1 或过场第一个节目按「上一个」回到开场屏，不会因为误点「开始晚会」而回不到开场 / 暖场。</li>
           <li><strong>跳过过场标记 <code>(n)</code>：</strong>在文件名前加 <code>(n)</code>（也支持全角 <code>（n）</code>、大写 <code>(N)</code>，可写在数字前缀前或后，如 <code>(n)节目二.mp4</code>、<code>2-(n)节目二.mp3</code>；数字前缀文件夹也支持 <code>(n)2-节目二/</code>）表示进入该节目前<span>不需要过场屏</span>，展示名会去掉 <code>(n)</code>。例：节目一、<code>(n)节目二</code>、节目三、节目四 → <code>过场 → 节目一 → 节目二 → 过场 → 节目三 → 过场 …</code>（演出中点击「下一个」或自动连播/停止后若下一节目带标记则直接进入，不进入过场；节目自然播完默认仍先暂停在当前节目）。</li>
           <li><strong>示例：</strong></li>
         </ul>
@@ -595,7 +596,7 @@ ffmpegFallback=true
         </div>
         <p class="card-desc">过场屏出现在节目之间、点击「开始晚会」后，以及从结束屏点「返回节目」后（若即将进入的节目文件名带 <code>(n)</code> 标记则该节目前的过场会被跳过）。它不播放节目视频，只显示标题 / 副标题 / 背景（或自定义 HTML），同时循环播放过场音乐（默认音量 30%）。</p>
         <ul>
-          <li><strong>触发与当前位置：</strong>演出中点击「下一个 / 上一个」默认会把过场屏的「当前位置」移到相邻节目并进入过场屏（目标节目带 <code>(n)</code> 时直接进入该节目、不过场）；过场屏中点击「下一个」开始播放当前位置节目，点击「上一个」把当前位置再往前移一个节目（仍停在过场屏）。手动「停止」当前节目时默认回到过场屏，当前位置指向下一个节目（若下一节目带 <code>(n)</code> 则直接进入该节目）；音频 / 视频自然播完默认回到 00:00 并暂停在当前节目（不自动进过场）；开启「自动连播」后播完直接接续下一个节目。</li>
+          <li><strong>触发与当前位置：</strong>演出中点击「下一个 / 上一个」默认会把过场屏的「当前位置」移到相邻节目并进入过场屏（目标节目带 <code>(n)</code> 时直接进入该节目、不过场）；过场屏中点击「下一个」开始播放当前位置节目，点击「上一个」把当前位置再往前移一个节目（仍停在过场屏）；当前位置在第一个节目时再点「上一个」会返回开场屏（节目 0），在开场屏再点「上一个」回到暖场屏（若启用）。手动「停止」当前节目时默认回到过场屏，当前位置指向下一个节目（若下一节目带 <code>(n)</code> 则直接进入该节目）；音频 / 视频自然播完默认回到 00:00 并暂停在当前节目（不自动进过场）；开启「自动连播」后播完直接接续下一个节目。</li>
           <li><strong>默认文字屏（config.txt）：</strong>
             <pre>interlude.title=%节目名%
 interlude.subtitle=下一个节目即将开始
@@ -616,7 +617,7 @@ interlude.bgImage=图片/过场背景.jpg</pre>
           <h2 class="card-title">开场屏配置教程</h2>
           <span class="badge badge-blue">OPENING</span>
         </div>
-        <p class="card-desc">开场屏在暖场屏之后（没有暖场屏时是初始画面）。它显示主标题、副标题、背景与「开始晚会」按钮，并循环播放开场音乐；点击开始或按 Enter / 空格后进入第一个节目前的过场屏（若第一个节目带 <code>(n)</code> 标记则直接进入该节目）。</p>
+        <p class="card-desc">开场屏在暖场屏之后（没有暖场屏时是初始画面）。它显示主标题、副标题、背景与「开始晚会」按钮，并循环播放开场音乐；点击开始或按 Enter / 空格后进入第一个节目前的过场屏（若第一个节目带 <code>(n)</code> 标记则直接进入该节目）。暖场屏与开场屏都视作节目 0，不占节目序号：开场屏按「上一个」/ <code>&lt;</code> 回到暖场屏（若启用），在节目 1 或过场第一个节目按「上一个」/ <code>&lt;</code> 回到开场屏。</p>
         <ul>
           <li><strong>标题与副标题（config.txt）：</strong>
             <pre>title=2026 新年联欢会

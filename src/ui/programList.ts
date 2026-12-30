@@ -94,6 +94,8 @@ export class ProgramList {
     const stage = this.app.getStage();
     const cfg = this.app.getConfig();
     const active = stage === (kind === 'warmup' ? 'WARMUP' : kind === 'opening' ? 'OPENING' : 'ENDING');
+    // 暖场屏与开场屏视作节目 0：可用上一个 / 下一个到达，但不占用节目序号（普通节目仍从 01 开始）
+    const seqZero = kind === 'warmup' || kind === 'opening';
     const parts: string[] = [];
     let label = '开场屏';
     let tag = '开场';
@@ -118,11 +120,20 @@ export class ProgramList {
       parts.push(ending.length ? '结束：' + this.poolSummary(ending) : '未配置结束音乐');
       if (cfg.endingHtmlId) parts.push('自定义 HTML');
     }
+    if (seqZero) parts.unshift('视作节目 0（不占节目序号）');
     return E('div', {
       class: 'stage-marker stage-marker-' + kind + (active ? ' is-active' : ''),
       'data-stage-marker': kind,
-      'aria-label': label + '：' + parts.join('；'),
+      'data-seq': seqZero ? '0' : undefined,
+      'aria-label': (seqZero ? '节目 0 · ' : '') + label + '：' + parts.join('；'),
     },
+      seqZero
+        ? E('span', {
+          class: 'stage-marker-index',
+          title: '视作节目 0：可用「上一个 / 下一个」或 < / > 到达，不计入节目序号',
+          text: '0',
+        })
+        : null,
       E('span', { class: 'stage-marker-badge', text: tag }),
       E('span', { class: 'stage-marker-main' },
         E('span', { class: 'stage-marker-title', text: label }),

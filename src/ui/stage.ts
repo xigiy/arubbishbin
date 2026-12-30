@@ -267,8 +267,8 @@ export class StageView {
     }
     this.stagePill.textContent = STAGE_LABEL[stage as keyof typeof STAGE_LABEL] || stage;
     this.stagePill.classList.add('stage-' + stage.toLowerCase());
-    if (stage === 'WARMUP') this.stageNote.textContent = '暖场屏 · 候场等待，随后进入开场屏';
-    else if (stage === 'OPENING') this.stageNote.textContent = '开场屏 · 等待开始';
+    if (stage === 'WARMUP') this.stageNote.textContent = '暖场屏（节目 0，不占序号）· 候场等待，下一个进入开场屏';
+    else if (stage === 'OPENING') this.stageNote.textContent = '开场屏（节目 0，不占序号）· 上一个回暖场屏，下一个开始晚会';
     else if (stage === 'INTERLUDE') this.stageNote.textContent = '过场 · 等待点播节目';
     else if (stage === 'PLAYING') this.stageNote.textContent = '演出中 · 点击节目可切换';
     else if (stage === 'ENDING') this.stageNote.textContent = endingClosed ? '晚会已关闭 · 黑屏' : '结束屏';
@@ -364,11 +364,11 @@ export class StageView {
       setText(this.warmupResume, ui.musicPaused ? '继续播放暖场音乐' : '重新播放暖场音乐');
     }
     if (ui.countdownDone) {
-      setText(this.warmupStartHint, '倒计时结束：可继续播放暖场音乐，或进入开场屏');
+      setText(this.warmupStartHint, '倒计时结束：可继续播放暖场音乐，或按 > / 点「下一个」进入开场屏');
     } else if (ui.playlistDone) {
-      setText(this.warmupStartHint, '暖场音乐已按顺序播完，可进入开场屏');
+      setText(this.warmupStartHint, '暖场音乐已按顺序播完，可按 > / 点「下一个」进入开场屏');
     } else {
-      setText(this.warmupStartHint, '按 Enter / 空格，或点击按钮进入开场屏');
+      setText(this.warmupStartHint, '按 Enter / 空格，或按 > / 点「下一个」进入开场屏（节目 0）');
     }
     this.warmupAudioTools.setAttribute('aria-hidden', ui.hasTrack ? 'false' : 'true');
   }
@@ -413,7 +413,10 @@ export class StageView {
     this.openingVolume.setAttribute('aria-label', audioUi.roleLabel + '音量');
     setText(this.btnStartShow, '开始晚会');
     setText(this.openingKicker, '开 场');
-    setText(this.openingStartHint, '按 Enter / 空格，或点击按钮开始晚会');
+    const canBackWarmup = this.app.getSnapshot().hasPrev;
+    setText(this.openingStartHint, canBackWarmup
+      ? '按 Enter / 空格开始晚会；按 < 或点「上一个」返回暖场屏'
+      : '按 Enter / 空格，或点击按钮开始晚会');
     this.openingAudioTools.setAttribute('aria-hidden', audioUi.hasTrack ? 'false' : 'true');
   }
 
