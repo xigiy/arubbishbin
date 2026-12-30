@@ -555,6 +555,7 @@ h1, h2, h3, p { margin-top: 0; }
   white-space: nowrap;
 }
 .mini-tag-interlude { color: #a7cdea; border-color: rgba(110, 168, 216, 0.5); background: rgba(110, 168, 216, 0.1); }
+.mini-tag-no-interlude { color: #e9c97a; border-color: rgba(214, 170, 80, 0.5); background: rgba(214, 170, 80, 0.1); }
 
 .program-actions {
   flex: none;

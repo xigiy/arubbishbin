@@ -804,6 +804,13 @@ class StageApp implements AppApi {
   startShow(): void {
     if (this.stage !== 'OPENING' || !this.programs.length) return;
     this.rolePick = null;
+    // 第一个节目带 (n) 标记时，开始晚会后直接进入该节目（不经过场）
+    const first = this.getPlayablePrograms()[0] || null;
+    if (first && first.noInterlude) {
+      this.lastEscAt = 0;
+      void this.playProgram(first.id);
+      return;
+    }
     this.playToken++;
     this.stage = 'INTERLUDE';
     this.currentProgramId = null;
@@ -818,7 +825,7 @@ class StageApp implements AppApi {
     this.syncRoleForStage();
   }
 
-  async playProgram(id: string, opts: { resumeTime?: number; audioOnly?: boolean } = {}): Promise<void> {
+  async playProgram(id: string, opts: { resumeTime?: number; audioOnly?: boolean; autoplay?: boolean } = {}): Promise<void> {
     const program = this.getProgram(id);
     if (!program || !this.programs.length) return;
     if (program.type === 'web' && program.openMode === 'window') {
@@ -855,9 +862,12 @@ class StageApp implements AppApi {
     if (token !== this.playToken) return;
 
     try {
+      // 进入节目是否自动播放由配置决定（默认关闭：停在 00:00 暂停，点击播放键后才播放）；
+      // 自动连播 / 刷新恢复等场景可显式传 autoplay 覆盖
+      const autoplay = opts.autoplay !== undefined ? !!opts.autoplay : this.config.autoplayOnEnter;
       await this.player.start(program, {
         startTime: opts.resumeTime || 0,
-        autoplay: true,
+        autoplay,
         audioOnly: program.type === 'video' ? this.audioOnly : false,
         useMSE: this.config.useMSE,
         outputId: this.config.audioOutputId,
@@ -877,7 +887,7 @@ class StageApp implements AppApi {
     if (this.stage === 'PLAYING') {
       if (!this.currentProgramId) return;
       const prev = this.getAdjacent(this.currentProgramId, -1);
-      if (prev) this.enterInterlude(this.currentProgramId, prev.id);
+      if (prev) this.enterAdjacentFromPlaying(this.currentProgramId, prev);
       return;
     }
     if (this.stage === 'INTERLUDE') {
@@ -899,7 +909,7 @@ class StageApp implements AppApi {
     if (this.stage === 'PLAYING') {
       if (!this.currentProgramId) return;
       const next = this.getAdjacent(this.currentProgramId, 1);
-      if (next) this.enterInterlude(this.currentProgramId, next.id);
+      if (next) this.enterAdjacentFromPlaying(this.currentProgramId, next);
       return;
     }
     if (this.stage === 'INTERLUDE') {
@@ -910,13 +920,19 @@ class StageApp implements AppApi {
 
   stopCurrent(): void {
     if (this.stage !== 'PLAYING') return;
+    const next = this.currentProgramId ? this.getAdjacent(this.currentProgramId, 1) : null;
+    if (next) {
+      this.enterAdjacentFromPlaying(this.currentProgramId, next);
+      return;
+    }
     this.enterInterlude(this.currentProgramId);
   }
 
   retryCurrent(): void {
     const program = this.getCurrentProgram();
     if (this.stage === 'PLAYING' && program) {
-      void this.playProgram(program.id, { audioOnly: this.audioOnly });
+      // 用户主动点击重试 / 重新加载：直接开始播放
+      void this.playProgram(program.id, { audioOnly: this.audioOnly, autoplay: true });
     }
   }
 
@@ -992,6 +1008,13 @@ class StageApp implements AppApi {
   returnFromEnding(): void {
     if (this.stage !== 'ENDING') return;
     if (this.previewRole) this.abortPreview();
+    // 第一个节目带 (n) 标记时，从结束屏返回后直接进入该节目（不经过场）
+    const first = this.getPlayablePrograms()[0] || null;
+    if (first && first.noInterlude) {
+      this.lastEscAt = 0;
+      void this.playProgram(first.id);
+      return;
+    }
     this.endingClosed = false;
     this.stage = 'INTERLUDE';
     this.currentProgramId = null;
@@ -1022,6 +1045,19 @@ class StageApp implements AppApi {
     this.syncOverlayAssets();
     this.renderAll();
     this.syncRoleForStage();
+  }
+
+  /**
+   * 从当前节目切到相邻节目：
+   * 目标节目带 `(n)` 标记时不经过场屏，直接进入该节目（是否自动播放仍由 autoplayOnEnter 决定）；
+   * 否则按原有导航语义：把「当前位置」移到目标节目并进入过场屏。
+   */
+  private enterAdjacentFromPlaying(ownerProgramId: string | null, target: Program): void {
+    if (target.noInterlude) {
+      void this.playProgram(target.id);
+      return;
+    }
+    this.enterInterlude(ownerProgramId, target.id);
   }
 
   /**
@@ -1080,12 +1116,36 @@ class StageApp implements AppApi {
     if (this.config.autoplayNext) {
       const next = this.getAdjacent(programId, 1);
       if (next) {
-        // 自动连播：不进入过场，直接播放列表中的下一个可播放节目
-        void this.playProgram(next.id);
+        // 自动连播：不进入过场，直接播放列表中的下一个可播放节目（即使关闭「进入节目自动播放」也直接开始）
+        void this.playProgram(next.id, { autoplay: true });
         return;
       }
     }
-    this.enterInterlude(programId);
+    // 默认行为：播放结束把进度归零到 00:00 并暂停在当前节目，等待人工操作
+    this.resetCurrentToStartPaused(programId);
+  }
+
+  /** 节目自然播完后复位到 00:00 并保持暂停；MediaSource 流式播放无法回拖时重新加载到 0 秒暂停 */
+  private resetCurrentToStartPaused(programId: string): void {
+    const program = this.getProgram(programId);
+    if (!program || this.stage !== 'PLAYING' || this.currentProgramId !== programId) return;
+    if (this.player.rewindToStart()) {
+      this.persistStateNow({ currentTime: 0 });
+      return;
+    }
+    this.playToken++;
+    this.player.prepareLoading(program);
+    this.persistStateNow({ currentTime: 0 });
+    this.stageView.render();
+    this.programList.render();
+    void this.player.start(program, {
+      startTime: 0,
+      autoplay: false,
+      audioOnly: program.type === 'video' ? this.audioOnly : false,
+      useMSE: this.config.useMSE,
+      outputId: this.config.audioOutputId,
+      ffmpegFallback: this.config.ffmpegFallback,
+    }).catch((err) => { console.error(err); });
   }
 
   private openExternalProgram(program: Program): void {

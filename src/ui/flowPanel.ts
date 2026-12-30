@@ -430,6 +430,12 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
     checked: cfg.autoplayNext,
     onChange: (ev: Event) => app.updateConfig({ autoplayNext: (ev.target as HTMLInputElement).checked }),
   }) as HTMLInputElement;
+  const autoplayEnterCheckbox = E('input', {
+    type: 'checkbox',
+    id: 'flow-autoplay-on-enter',
+    checked: cfg.autoplayOnEnter,
+    onChange: (ev: Event) => app.updateConfig({ autoplayOnEnter: (ev.target as HTMLInputElement).checked }),
+  }) as HTMLInputElement;
   const gridCheckbox = E('input', {
     type: 'checkbox',
     id: 'flow-grid-anim',
@@ -442,7 +448,12 @@ export function renderFlowPanel(app: AppApi, body: HTMLElement): PanelController
       autoplayCheckbox,
       E('span', { class: 'check-row-title', text: '自动连播：节目播放结束后自动播放下一个节目' })
     ),
-    E('p', { class: 'panel-section-desc check-row-desc', text: '关闭时（默认），音频/视频播放结束会回到过场状态并恢复过场音乐，等待人工点击下一个节目。开启后，节目结束直接接续列表中的下一个可播放节目（遇到仅跳转新窗口的网页节目会自动跳过），最后一个节目播完后仍回到过场。' }),
+    E('p', { class: 'panel-section-desc check-row-desc', text: '关闭时（默认），音频 / 视频播放结束后进度回到 00:00 并暂停在当前节目，等待人工操作。开启后，节目结束直接接续并播放列表中的下一个可播放节目（自动接续的下一节目会直接开始播放，不受下方「进入节目自动播放」限制；遇到仅跳转新窗口的网页节目会自动跳过），最后一个节目播完后同样回到 00:00 暂停。' }),
+    E('label', { class: 'check-row', for: 'flow-autoplay-on-enter' },
+      autoplayEnterCheckbox,
+      E('span', { class: 'check-row-title', text: '进入节目自动播放：进入节目后立即开始播放' })
+    ),
+    E('p', { class: 'panel-section-desc check-row-desc', text: '关闭时（默认），通过过场、节目单点击或 (n) 直通进入音频 / 视频节目后，停在 00:00 暂停状态，点击播放键（或按空格）后才开始播放。开启后，进入节目立即自动播放。页面刷新恢复正在播放的节目时仍按原进度尝试续播。' }),
     E('label', { class: 'check-row', for: 'flow-grid-anim' },
       gridCheckbox,
       E('span', { class: 'check-row-title', text: '网格动画：各舞台屏幕叠加向左下方无限平移的细线网格' })

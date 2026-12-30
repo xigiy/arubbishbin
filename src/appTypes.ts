@@ -100,7 +100,7 @@ export interface AppApi {
   /** 倒计时暂停后继续播放暖场音乐 */
   resumeWarmupMusic(): void;
   startShow(): void;
-  playProgram(id: string, opts?: { resumeTime?: number; audioOnly?: boolean }): void;
+  playProgram(id: string, opts?: { resumeTime?: number; audioOnly?: boolean; autoplay?: boolean }): void;
   prevProgram(): void;
   nextProgram(): void;
   stopCurrent(): void;

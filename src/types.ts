@@ -54,6 +54,8 @@ export interface Program {
   scopedRole?: 'interlude';
   /** 由数字前缀文件夹（节目文件夹）展开得到的节目：不参与全局角色音乐前缀自动识别 */
   fromFolder?: boolean;
+  /** 文件名带 `(n)` 标记（如 `(n)节目二.mp4`）：进入该节目前不需要过场屏 */
+  noInterlude?: boolean;
   /** 文件缓存位置（旧版缓存没有该字段，按 IndexedDB 分片处理）；web 节目无文件缓存，不设置 */
   cacheStore?: ProgramCacheStore;
 }
@@ -113,8 +115,10 @@ export interface FlowConfig {
 
   /** 过场音乐总开关 */
   interludeEnabled: boolean;
-  /** 节目自然结束后是否自动播放下一个节目 */
+  /** 节目自然结束后是否自动播放下一个节目（自动接续的下一节目直接开始播放） */
   autoplayNext: boolean;
+  /** 进入节目后是否自动开始播放（默认 false：进入节目停在 00:00 暂停状态，需点击播放键） */
+  autoplayOnEnter: boolean;
   /** 网格背景动画（网格向左下方无限平移） */
   gridAnim: boolean;
   /** 大视频是否优先使用 MediaSource 分片流式播放（不支持或失败时自动回退 Blob） */

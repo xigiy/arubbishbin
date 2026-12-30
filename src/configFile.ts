@@ -119,7 +119,7 @@ type ConfigField =
   | 'warmupSequential' | 'warmupCountdownSec'
   | 'musicWarmupVolume' | 'musicOpeningVolume' | 'musicInterludeVolume' | 'musicEndingVolume'
   | 'musicWarmupLoop' | 'musicOpeningLoop' | 'musicInterludeLoop' | 'musicEndingLoop'
-  | 'interludeEnabled' | 'autoplayNext' | 'gridAnim' | 'useMSE' | 'ffmpegFallback'
+  | 'interludeEnabled' | 'autoplayNext' | 'autoplayOnEnter' | 'gridAnim' | 'useMSE' | 'ffmpegFallback'
   | 'cacheMode' | 'cacheMaxFileMB';
 
 const KEY_MAP: Record<string, ConfigField> = {
@@ -179,6 +179,12 @@ const KEY_MAP: Record<string, ConfigField> = {
   'interlude.enabled': 'interludeEnabled',
   autoplaynext: 'autoplayNext',
   'flow.autoplaynext': 'autoplayNext',
+  autoplayonenter: 'autoplayOnEnter',
+  autoplayenter: 'autoplayOnEnter',
+  'flow.autoplayonenter': 'autoplayOnEnter',
+  'autoplay.onenter': 'autoplayOnEnter',
+  'flow.autoplay.onenter': 'autoplayOnEnter',
+  'enter.autoplay': 'autoplayOnEnter',
   gridanim: 'gridAnim',
   'flow.gridanim': 'gridAnim',
   usemse: 'useMSE',
@@ -344,6 +350,7 @@ export function applyConfigEntries(base: FlowConfig, entries: ConfigEntry[], res
       }
       case 'interludeEnabled':
       case 'autoplayNext':
+      case 'autoplayOnEnter':
       case 'gridAnim':
       case 'useMSE':
       case 'ffmpegFallback': {

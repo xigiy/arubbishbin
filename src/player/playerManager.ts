@@ -271,6 +271,27 @@ export class ProgramPlayer {
   }
 
   /**
+   * 自然播放结束后回到 00:00 并保持暂停（用于默认「播完暂停」行为）。
+   * MediaSource 流式播放因已清理前段缓冲无法直接回到 0，返回 false 由上层重新加载并暂停；
+   * 其他本地 Blob / OPFS / 会话内存播放可直接复位进度条，不重新加载。
+   */
+  rewindToStart(): boolean {
+    if (!this.active || this.loading || this.error) return false;
+    if (this.mode !== 'audio' && this.mode !== 'video') return false;
+    if (!this.media.src || this.mse) return false;
+    try {
+      this.media.pause();
+      this.media.currentTime = 0;
+    } catch (err) {
+      return false;
+    }
+    this.stopTick();
+    this.emitTick();
+    this.emitState();
+    return true;
+  }
+
+  /**
    * 跳转进度。返回 false 表示被拒绝（MediaSource 流式播放仅允许跳到已缓冲区间）。
    */
   seek(time: number): boolean {

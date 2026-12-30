@@ -43,6 +43,8 @@ export interface ScanFileItem {
   ownerFolderKey?: string;
   /** 由节目文件夹展开得到 */
   fromFolder?: boolean;
+  /** 文件名带 `(n)` 标记：进入该节目前跳过过场屏 */
+  noInterlude?: boolean;
 }
 
 /** 压缩包解压得到的文件条目：显式携带解压后的相对路径（压缩包内路径或加上归档名根目录） */
@@ -65,6 +67,8 @@ export interface ScanWebItem {
   openMode: WebOpenMode;
   folderKey?: string;
   fromFolder?: boolean;
+  /** 文件名带 `(n)` 标记：进入该节目前跳过过场屏 */
+  noInterlude?: boolean;
 }
 
 export type ScanItem = ScanFileItem | ScanWebItem;
@@ -288,6 +292,8 @@ interface FolderMeta {
   display: string;
   sortNumber: number;
   isMidBreak: boolean;
+  /** 文件夹名带 `(n)` 标记：其中的节目进入前跳过过场屏 */
+  noInterlude: boolean;
   /** 父目录（含根目录），作为排序键 */
   dirKey: string;
   group: string;
@@ -354,6 +360,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
         display: syn.displayBase || leaf,
         sortNumber: syn.sortNumber !== null ? syn.sortNumber : 0,
         isMidBreak: syn.isMidBreak,
+        noInterlude: syn.noInterlude,
         dirKey: raw.dirSegs.slice(0, folderIdx).join('/'),
         group: computeGroup(folderPath),
       });
@@ -404,6 +411,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
           group,
           url: parsed.url,
           openMode: parsed.openMode,
+          noInterlude: syn.noInterlude,
         },
         dirKey,
         baseName: raw.fileName,
@@ -425,6 +433,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
         ext: raw.ext,
         type: raw.type as Exclude<ProgramType, 'web'>,
         group,
+        noInterlude: syn.noInterlude,
       },
       dirKey,
       baseName: raw.fileName,
@@ -472,6 +481,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
       const raw = entryMains[i];
       const fileSyn = parseFileNameSyntax(raw.baseNoExt);
       const fileDisp = fileSyn.displayBase || raw.baseNoExt || raw.fileName;
+      const itemNoInterlude = meta.noInterlude || fileSyn.noInterlude;
       const name = entryMains.length === 1 ? meta.display : `${meta.display} · ${fileDisp}`;
       const folderTag = folderPath;
       const single = entryMains.length === 1;
@@ -500,6 +510,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
             openMode: parsed.openMode,
             folderKey: folderTag,
             fromFolder: true,
+            noInterlude: itemNoInterlude,
           },
           dirKey: meta.dirKey,
           baseName: meta.leaf + '_' + idx,
@@ -521,6 +532,7 @@ export async function scanFolderFiles(inputs: ImportInput[]): Promise<ScanResult
             group: meta.group,
             folderKey: folderTag,
             fromFolder: true,
+            noInterlude: itemNoInterlude,
           },
           dirKey: meta.dirKey,
           baseName: meta.leaf + '_' + idx,
@@ -660,6 +672,7 @@ export async function importItems(items: ScanItem[], options: ImportOptions): Pr
       order++;
       if (item.fromFolder) base.fromFolder = true;
       if (item.kind === 'file' && item.scopedRole) base.scopedRole = item.scopedRole;
+      if (item.noInterlude && !(item.kind === 'file' && item.scopedRole)) base.noInterlude = true;
       const mainFolder = item.kind === 'web' ? item.folderKey : (item.scopedRole ? undefined : item.folderKey);
       if (mainFolder) {
         const attached = folderInterludes.get(mainFolder);

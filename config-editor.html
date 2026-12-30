@@ -483,7 +483,8 @@
             <label class="check-row" for="f-loop-ending"><input id="f-loop-ending" type="checkbox" data-key="music.ending.loop" checked><span>结束音乐循环播放</span></label>
           </div>
           <label class="check-row" for="f-interlude-enabled"><input id="f-interlude-enabled" type="checkbox" data-key="music.interlude.enabled" checked><span>启用过场音乐（总开关，关闭后过场阶段静音）</span></label>
-          <label class="check-row" for="f-autoplay-next"><input id="f-autoplay-next" type="checkbox" data-key="autoplayNext"><span>自动连播：节目播完后直接接下一个节目（不进入过场屏）</span></label>
+          <label class="check-row" for="f-autoplay-next"><input id="f-autoplay-next" type="checkbox" data-key="autoplayNext"><span>自动连播：节目播完后直接接下一个节目并自动播放（不进入过场屏）</span></label>
+          <label class="check-row" for="f-autoplay-on-enter"><input id="f-autoplay-on-enter" type="checkbox" data-key="autoplayOnEnter"><span>进入节目自动播放（默认关闭：进入节目后停在 00:00 暂停，点击播放键后才播放）</span></label>
           <label class="check-row" for="f-grid-anim"><input id="f-grid-anim" type="checkbox" data-key="gridAnim" checked><span>网格背景动画（向左下方无限平移的细线网格）</span></label>
           <label class="check-row" for="f-mse"><input id="f-mse" type="checkbox" data-key="useMSE" checked><span>大视频流式播放（MediaSource，超过 64MB 的视频按需分片读取）</span></label>
           <label class="check-row" for="f-ffmpeg"><input id="f-ffmpeg" type="checkbox" data-key="ffmpegFallback" checked><span>ffmpeg 兜底解析：视频无法被浏览器直接播放时自动在本机转码（首次约 31MB 核心）</span></label>
@@ -547,6 +548,8 @@
           <li><strong>占位符：</strong>标题 / 副标题可用 <code>%节目名%</code>（当前上下文节目：过场屏为当前位置 / 即将播放的节目；开场屏 / 暖场屏为第一个节目；演出中为当前节目；结束屏为最后播放的节目）、<code>%节目序号%</code>、<code>%节目总数%</code>、<code>%下一节目名%</code>、<code>%上一节目名%</code>、<code>%节目类型%</code>。只在显示时解析，不会写死节目名。</li>
           <li><strong>引用 HTML / 图片：</strong><code>opening.html=开场屏.html</code>、<code>interlude.bgImage=图片/过场.jpg</code> 会按相对路径、文件名或展示名在已导入 / 缓存节目中匹配；找不到时给出提示并跳过该行；留空表示清除。</li>
           <li><strong>缓存方式（可选）：</strong><code>cache.mode=idb|opfs|none</code> 指定导入时的缓存方式（<code>idb</code> = IndexedDB 5MB 分片，默认；<code>opfs</code> = OPFS 整文件不分片；<code>none</code> = 不缓存、仅本次会话可用）；<code>cache.maxFileMB=800</code> 表示单个文件超过 800MB 时不缓存（0 = 不限制）。对本次导入立即生效；旧版 config.txt 不写这两项时仍按默认 <code>idb</code> 处理。</li>
+          <li><strong>播放与过场行为：</strong>音频 / 视频自然播放结束后默认把进度归零到 00:00 并暂停在当前节目；<code>autoplayNext=true</code> 时自动接续下一个节目（第四个节目播完不再自动跳过，最后一个同样归零暂停）。<code>autoplayOnEnter</code>（默认 <code>false</code>）控制进入节目后是否自动播放：关闭时进入节目停在 00:00 暂停，点击播放键 / 按空格后才开始；开启时进入即播。旧版 config.txt 不写 <code>autoplayOnEnter</code> 时默认为不自动播放。</li>
+          <li><strong>跳过过场标记 <code>(n)</code>：</strong>在文件名前加 <code>(n)</code>（也支持全角 <code>（n）</code>、大写 <code>(N)</code>，可写在数字前缀前或后，如 <code>(n)节目二.mp4</code>、<code>2-(n)节目二.mp3</code>；数字前缀文件夹也支持 <code>(n)2-节目二/</code>）表示进入该节目前<span>不需要过场屏</span>，展示名会去掉 <code>(n)</code>。例：节目一、<code>(n)节目二</code>、节目三、节目四 → <code>过场 → 节目一 → 节目二 → 过场 → 节目三 → 过场 …</code>（演出中点击「下一个」或自动连播/停止后若下一节目带标记则直接进入，不进入过场；节目自然播完默认仍先暂停在当前节目）。</li>
           <li><strong>示例：</strong></li>
         </ul>
         <pre># 舞台播放器 config.txt
@@ -574,6 +577,7 @@ music.interlude.volume=30
 music.ending.volume=100
 music.interlude.enabled=true
 autoplayNext=false
+autoplayOnEnter=false
 gridAnim=true
 ffmpegFallback=true
 
@@ -589,9 +593,9 @@ ffmpegFallback=true
           <h2 class="card-title">过场屏配置教程</h2>
           <span class="badge badge-blue">INTERLUDE</span>
         </div>
-        <p class="card-desc">过场屏出现在节目之间、点击「开始晚会」后，以及从结束屏点「返回节目」后。它不播放节目视频，只显示标题 / 副标题 / 背景（或自定义 HTML），同时循环播放过场音乐（默认音量 30%）。</p>
+        <p class="card-desc">过场屏出现在节目之间、点击「开始晚会」后，以及从结束屏点「返回节目」后（若即将进入的节目文件名带 <code>(n)</code> 标记则该节目前的过场会被跳过）。它不播放节目视频，只显示标题 / 副标题 / 背景（或自定义 HTML），同时循环播放过场音乐（默认音量 30%）。</p>
         <ul>
-          <li><strong>触发与当前位置：</strong>演出中点击「下一个 / 上一个」不会直接切节目，而是把过场屏的「当前位置」移到相邻节目并进入过场屏；过场屏中点击「下一个」开始播放当前位置节目，点击「上一个」把当前位置再往前移一个节目（仍停在过场屏）。节目播完或手动「停止」也会回到过场屏，当前位置默认指向下一个节目。</li>
+          <li><strong>触发与当前位置：</strong>演出中点击「下一个 / 上一个」默认会把过场屏的「当前位置」移到相邻节目并进入过场屏（目标节目带 <code>(n)</code> 时直接进入该节目、不过场）；过场屏中点击「下一个」开始播放当前位置节目，点击「上一个」把当前位置再往前移一个节目（仍停在过场屏）。手动「停止」当前节目时默认回到过场屏，当前位置指向下一个节目（若下一节目带 <code>(n)</code> 则直接进入该节目）；音频 / 视频自然播完默认回到 00:00 并暂停在当前节目（不自动进过场）；开启「自动连播」后播完直接接续下一个节目。</li>
           <li><strong>默认文字屏（config.txt）：</strong>
             <pre>interlude.title=%节目名%
 interlude.subtitle=下一个节目即将开始
@@ -612,7 +616,7 @@ interlude.bgImage=图片/过场背景.jpg</pre>
           <h2 class="card-title">开场屏配置教程</h2>
           <span class="badge badge-blue">OPENING</span>
         </div>
-        <p class="card-desc">开场屏在暖场屏之后（没有暖场屏时是初始画面）。它显示主标题、副标题、背景与「开始晚会」按钮，并循环播放开场音乐；点击开始或按 Enter / 空格后进入第一个节目前的过场屏。</p>
+        <p class="card-desc">开场屏在暖场屏之后（没有暖场屏时是初始画面）。它显示主标题、副标题、背景与「开始晚会」按钮，并循环播放开场音乐；点击开始或按 Enter / 空格后进入第一个节目前的过场屏（若第一个节目带 <code>(n)</code> 标记则直接进入该节目）。</p>
         <ul>
           <li><strong>标题与副标题（config.txt）：</strong>
             <pre>title=2026 新年联欢会
@@ -724,7 +728,8 @@ ending.html=结束屏.html</pre>
               <tr><td><code>music.warmup.volume</code> 等四个</td><td>0–100</td><td>暖场 / 开场 / 过场 / 结束音乐音量</td><td>70 / 100 / 30 / 100</td></tr>
               <tr><td><code>music.warmup.loop</code> 等四个</td><td>true / false</td><td>对应角色音乐是否循环</td><td>true</td></tr>
               <tr><td><code>music.interlude.enabled</code></td><td>true / false</td><td>过场音乐总开关</td><td>true</td></tr>
-              <tr><td><code>autoplayNext</code></td><td>true / false</td><td>节目播完后是否直接播放下一个（不经过过场屏）</td><td>false</td></tr>
+              <tr><td><code>autoplayNext</code></td><td>true / false</td><td>自动连播：节目播完后直接接续下一个并播放（不经过过场屏）；关闭时播完回到 00:00 并暂停在当前节目</td><td>false</td></tr>
+              <tr><td><code>autoplayOnEnter</code></td><td>true / false</td><td>进入音频 / 视频节目后是否自动播放；关闭时进入节目停在 00:00 暂停，点击播放键后才播放</td><td>false</td></tr>
               <tr><td><code>gridAnim</code></td><td>true / false</td><td>网格背景平移动画开关</td><td>true</td></tr>
               <tr><td><code>useMSE</code></td><td>true / false</td><td>大视频（&gt; 64MB）优先 MediaSource 流式播放</td><td>true</td></tr>
               <tr><td><code>ffmpegFallback</code></td><td>true / false</td><td>视频原生播放失败时自动用 ffmpeg.wasm 兜底转码</td><td>true</td></tr>
@@ -982,8 +987,14 @@ ending.html=结束屏.html</pre>
         'opening.subtitle': 'subtitle',
         'interlude.enabled': 'music.interlude.enabled',
         'ffmpeg.fallback': 'ffmpegFallback',
-        'autoplay.next': 'autoplayNext',
-        'grid.anim': 'gridAnim',
+        'autoplay.next': 'autoplaynext',
+        'autoplay.on': 'autoplaynext',
+        'autoplay.onenter': 'autoplayonenter',
+        'autoplayenter': 'autoplayonenter',
+        'flow.autoplayonenter': 'autoplayonenter',
+        'flow.autoplay.onenter': 'autoplayonenter',
+        'enter.autoplay': 'autoplayonenter',
+        'grid.anim': 'gridanim',
         'cache': 'cache.mode',
         'cache.type': 'cache.mode',
         'cachetype': 'cache.mode',
@@ -1017,6 +1028,7 @@ ending.html=结束屏.html</pre>
               value = value.slice(1, -1);
             }
             key = KEY_ALIASES[key] || key;
+            key = String(key || '').toLowerCase();
             var el = fieldsByKey[key];
             if (!el) return;
             if (key === 'cache.mode') {

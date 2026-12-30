@@ -170,6 +170,13 @@ export class ProgramList {
     } else if (p.type === 'html') {
       metaLine.appendChild(E('span', { class: 'mini-tag', text: 'iframe 沙箱' }));
     }
+    if (p.noInterlude) {
+      metaLine.appendChild(E('span', {
+        class: 'mini-tag mini-tag-no-interlude',
+        title: '文件名带 (n) 标记：进入该节目前跳过过场屏',
+        text: '前无过场',
+      }));
+    }
     if (isCursor) {
       metaLine.appendChild(E('span', {
         class: 'mini-tag mini-tag-cursor',
